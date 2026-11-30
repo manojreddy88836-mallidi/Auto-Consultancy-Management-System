@@ -12,6 +12,8 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -68,6 +70,25 @@ public class GlobalExceptionHandler {
         log.warn("Element not found: {}", ex.getMessage());
         return new ResponseEntity<>(
                 ApiResponse.error("Referenced record not found. It may have been deleted."),
+                HttpStatus.NOT_FOUND);
+    }
+
+    /** Handle path variable type conversion failures (e.g. string passed where Long expected) */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodArgumentTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        log.warn("Path variable type mismatch: param='{}' value='{}' expected={}",
+                ex.getName(), ex.getValue(),
+                ex.getRequiredType() != null ? ex.getRequiredType().getSimpleName() : "unknown");
+        return new ResponseEntity<>(
+                ApiResponse.error("Invalid value '" + ex.getValue() + "' for parameter '" + ex.getName() + "'"),
+                HttpStatus.BAD_REQUEST);
+    }
+
+    /** Handle Spring MVC 404 for unknown routes */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNoResourceFound(NoResourceFoundException ex) {
+        return new ResponseEntity<>(
+                ApiResponse.error("Endpoint not found: " + ex.getResourcePath()),
                 HttpStatus.NOT_FOUND);
     }
 
