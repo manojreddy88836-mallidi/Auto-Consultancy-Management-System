@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
       // In production builds (Render static site), VITE_API_BASE_URL env var is used instead
       proxy: {
         '/api': {
-          target: 'http://localhost:8080',
+          target: 'http://localhost:10000',
           changeOrigin: true,
         }
       }

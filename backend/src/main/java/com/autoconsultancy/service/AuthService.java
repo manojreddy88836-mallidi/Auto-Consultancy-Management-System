@@ -197,6 +197,7 @@ public class AuthService {
                 .role(user.getRole().name())
                 .firstName(user.getFirstName())
                 .lastName(user.getLastName())
+                .userId(user.getId())   // L-06 fix: include userId in response
                 .build();
     }
 }

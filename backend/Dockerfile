@@ -10,7 +10,7 @@ WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
 RUN mkdir -p /app/uploads
 VOLUME ["/app/uploads"]
-EXPOSE 8080
+EXPOSE 10000
 
 # JVM tuning for Render containers:
 # - UseContainerSupport: respect container memory limits

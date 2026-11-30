@@ -17,12 +17,13 @@ const LoginPage = () => {
     setError('');
   };
 
-  // Demo mode: fill email only — user must enter their own password
-  // NOTE: Do NOT hardcode passwords in frontend source code
+  // Demo mode: fill email only — user must enter their own password.
+  // NOTE: Do NOT hardcode production credentials in frontend source code.
+  // These are placeholder demo email patterns only.
   const fillDemo = (role) => {
     const emails = {
-      worker:   'worker1@autoconsultancy.com',
-      customer: 'sectest@example.com',
+      worker:   'worker@demo.autoconsultancy.local',
+      customer: 'customer@demo.autoconsultancy.local',
     };
     setFormData(prev => ({ ...prev, email: emails[role] || '', password: '' }));
   };
@@ -35,38 +36,40 @@ const LoginPage = () => {
     }
     setLoading(true);
     try {
-      // Detect if admin email is being used → route through OTP
-      // The backend also enforces this — this is just a UX optimization to avoid
-      // calling the wrong endpoint. Update this list whenever ADMIN_EMAILS env var changes.
-      const AUTHORIZED_ADMIN_EMAILS = [
-        'venkatamanojreddymallidi@gmail.com',
-        'ganeshautoconsultancy358@gmail.com',
-      ];
-      const isAdminEmail = AUTHORIZED_ADMIN_EMAILS.includes(formData.email.toLowerCase().trim());
-
-      if (isAdminEmail) {
-        // Admin two-step: Step 1 — validate credentials, get OTP challenge
-        const challenge = await adminInitiateLogin(formData.email, formData.password);
-        toast.success('Credentials verified! Check your Gmail for the OTP.');
-        // Navigate to OTP page, passing the challenge data as state
-        navigate('/admin-otp', {
-          state: {
-            otpToken: challenge.otpToken,
-            sentTo:   challenge.sentTo,
-            expiresIn: challenge.expiresIn,
-            adminEmail: formData.email,
-          },
-        });
-      } else {
-        // Worker / Customer standard login
-        const userData = await login(formData.email, formData.password);
-        toast.success(`Welcome back, ${userData.firstName}!`);
-        if (userData.role === 'WORKER')   navigate('/worker');
-        else if (userData.role === 'CUSTOMER') navigate('/customer');
-        else {
-          // Admin accidentally trying standard login — backend will reject, but show UX hint
-          setError('Admin accounts require OTP authentication. Please use your registered admin email.');
+      // Strategy: attempt standard login first.
+      // If backend returns 403 with "Admin accounts require two-factor authentication",
+      // it means this is an admin email — route them through the OTP flow.
+      // This avoids hardcoding admin emails in the client-side bundle.
+      let userData;
+      try {
+        userData = await login(formData.email, formData.password);
+      } catch (loginErr) {
+        // Backend signals admin must use OTP endpoint
+        const msg = loginErr?.response?.data?.message || '';
+        if (loginErr?.response?.status === 401 && msg.toLowerCase().includes('two-factor')) {
+          // Admin path — initiate OTP challenge
+          const challenge = await adminInitiateLogin(formData.email, formData.password);
+          toast.success('Credentials verified! Check your Gmail for the OTP.');
+          navigate('/admin-otp', {
+            state: {
+              otpToken:   challenge.otpToken,
+              sentTo:     challenge.sentTo,
+              expiresIn:  challenge.expiresIn,
+              adminEmail: formData.email,
+            },
+          });
+          return;
         }
+        // Re-throw so the outer catch shows the error
+        throw loginErr;
+      }
+
+      toast.success(`Welcome back, ${userData.firstName}!`);
+      if (userData.role === 'WORKER')        navigate('/worker');
+      else if (userData.role === 'CUSTOMER') navigate('/customer');
+      else if (userData.role === 'ADMIN')    navigate('/admin');
+      else {
+        setError('Unknown role. Please contact support.');
       }
     } catch (err) {
       // Network error (backend down / unreachable) vs API error (wrong credentials)
@@ -197,6 +200,7 @@ const LoginPage = () => {
             <div>
               <div className="flex justify-between items-center mb-1.5">
                 <label className="block text-sm font-semibold text-gray-700">Password</label>
+                <Link to="/contact" className="text-xs text-[#1E88E5] hover:underline">Forgot password?</Link>
               </div>
               <div className="relative">
                 <input
@@ -228,8 +232,8 @@ const LoginPage = () => {
 
           <p className="mt-8 text-center text-xs text-gray-400">
             By signing in, you agree to our{' '}
-            <a href="#" className="text-[#1E88E5] hover:underline">Terms</a> and{' '}
-            <a href="#" className="text-[#1E88E5] hover:underline">Privacy Policy</a>
+            <Link to="/terms" className="text-[#1E88E5] hover:underline">Terms</Link> and{' '}
+            <Link to="/privacy" className="text-[#1E88E5] hover:underline">Privacy Policy</Link>
           </p>
         </div>
       </div>

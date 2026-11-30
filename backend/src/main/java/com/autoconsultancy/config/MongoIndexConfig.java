@@ -54,6 +54,7 @@ public class MongoIndexConfig {
             createBikeInventoryIndexes();
             createCustomerIndexes();
             createBikeInventoryImageIndexes();
+            createBlacklistedTokenIndexes();
             log.info("[MongoIndex] All MongoDB indexes ensured successfully.");
         } catch (Exception e) {
             log.warn("[MongoIndex] Failed to ensure MongoDB indexes (non-fatal): {}", e.getMessage());
@@ -181,5 +182,21 @@ public class MongoIndexConfig {
                 .named("idx_bikeimages_inventoryId_primary"));
 
         log.debug("[MongoIndex] BikeInventoryImage indexes ensured.");
+    }
+
+    private void createBlacklistedTokenIndexes() {
+        IndexOperations ops = mongoTemplate.indexOps("blacklisted_tokens");
+
+        // TTL index: MongoDB automatically deletes documents when expiresAt is reached
+        // expireAfterSeconds=0 means "delete at exactly expiresAt"
+        try {
+            ops.ensureIndex(new Index().on("expiresAt", Sort.Direction.ASC)
+                    .expire(0)
+                    .named("idx_blacklistedtokens_ttl"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] blacklisted_tokens TTL index already exists, skipping: {}", ex.getMessage());
+        }
+
+        log.debug("[MongoIndex] BlacklistedToken TTL index ensured.");
     }
 }

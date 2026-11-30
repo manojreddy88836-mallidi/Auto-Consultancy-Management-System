@@ -15,6 +15,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.List;
 
 @RestController
@@ -46,9 +47,26 @@ public class BikeInventoryController {
     public ResponseEntity<Resource> serveImage(
             @PathVariable Long inventoryId, @PathVariable Long imageId) {
         Resource res = service.serveImage(inventoryId, imageId);
+
+        // M-08 fix: detect the actual MIME type from the file name rather than
+        // hardcoding image/jpeg for all images (PNG, WebP, GIF would be mistyped)
+        MediaType mediaType = MediaType.IMAGE_JPEG; // safe default
+        try {
+            String filename = res.getFilename();
+            if (filename != null) {
+                String lower = filename.toLowerCase();
+                if (lower.endsWith(".png"))  mediaType = MediaType.IMAGE_PNG;
+                else if (lower.endsWith(".gif"))  mediaType = MediaType.IMAGE_GIF;
+                else if (lower.endsWith(".webp")) mediaType = MediaType.parseMediaType("image/webp");
+                // .jpg / .jpeg → keep IMAGE_JPEG default
+            }
+        } catch (Exception ignored) {
+            // keep the JPEG default if filename resolution fails
+        }
+
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "max-age=86400, public")
-                .contentType(MediaType.IMAGE_JPEG)
+                .contentType(mediaType)
                 .body(res);
     }
 

@@ -227,7 +227,19 @@ public class DocumentService {
     public DocumentResponse updateStatus(Long documentId, DocumentStatusRequest request, String userEmail) {
         Document doc = documentRepository.findById(documentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
+        Application app = doc.getApplication();
         User user = userRepository.findByEmail(userEmail).orElseThrow();
+
+        // M-04 fix: workers may only update status for applications they are assigned to
+        if (user.getRole().name().equals("WORKER")) {
+            boolean isAssigned = app.getWorkerAssignment() != null
+                    && app.getWorkerAssignment().getWorker() != null
+                    && app.getWorkerAssignment().getWorker().getUser() != null
+                    && app.getWorkerAssignment().getWorker().getUser().getId().equals(user.getId());
+            if (!isAssigned) {
+                throw new UnauthorizedException("Not assigned to this application — cannot update document status");
+            }
+        }
 
         doc.setStatus(request.getStatus());
         doc.setRemarks(request.getRemarks());

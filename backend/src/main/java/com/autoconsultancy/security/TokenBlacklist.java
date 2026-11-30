@@ -1,45 +1,53 @@
 package com.autoconsultancy.security;
 
+import com.autoconsultancy.entity.BlacklistedToken;
+import com.autoconsultancy.repository.BlacklistedTokenRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.Date;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * In-memory JWT token blacklist used to implement logout.
+ * Persistent JWT token blacklist backed by MongoDB.
  *
- * <p>Tokens are stored until their natural expiry, after which they are evicted.
- * On every validation the blacklist is checked before trusting the token.
+ * <p>Tokens are stored in the {@code blacklisted_tokens} collection with a TTL
+ * index on {@code expiresAt}. MongoDB automatically evicts expired entries, so no
+ * manual purge is needed. Unlike the previous in-memory implementation, this
+ * survives JVM restarts and Render redeploys — logged-out tokens cannot be reused
+ * after a service restart.
  *
- * <p>For multi-node deployments this should be backed by Redis or MongoDB.
+ * <p>Thread-safe: all operations delegate to the Spring Data repository which uses
+ * the thread-safe MongoDB driver connection pool.
  */
 @Service
+@RequiredArgsConstructor
+@Slf4j
 public class TokenBlacklist {
 
-    /** token → expiry timestamp (ms since epoch). */
-    private final Map<String, Long> blacklistedTokens = new ConcurrentHashMap<>();
+    private final BlacklistedTokenRepository repository;
 
     /**
-     * Adds {@code token} to the blacklist.
+     * Adds {@code token} to the persistent blacklist.
      *
      * @param token  the raw JWT string
-     * @param expiry the token's natural expiry time; it will be evicted after this time
+     * @param expiry the token's natural expiry time (used as TTL deadline)
      */
     public void blacklist(String token, Date expiry) {
-        blacklistedTokens.put(token, expiry.getTime());
-        purgeExpired();
+        BlacklistedToken entry = BlacklistedToken.builder()
+                .token(token)
+                .expiresAt(expiry.toInstant())
+                .build();
+        repository.save(entry);
+        log.debug("[TokenBlacklist] Token blacklisted, expires at {}", expiry.toInstant());
     }
 
-    /** Returns {@code true} if the token has been explicitly revoked. */
+    /**
+     * Returns {@code true} if the token has been explicitly revoked.
+     * Expired entries are automatically absent (removed by MongoDB TTL).
+     */
     public boolean isBlacklisted(String token) {
-        purgeExpired();
-        return blacklistedTokens.containsKey(token);
-    }
-
-    /** Removes all tokens whose natural expiry has already passed. */
-    private void purgeExpired() {
-        long now = System.currentTimeMillis();
-        blacklistedTokens.entrySet().removeIf(e -> e.getValue() < now);
+        return repository.existsById(token);
     }
 }

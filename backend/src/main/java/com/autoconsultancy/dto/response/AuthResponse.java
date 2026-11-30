@@ -15,4 +15,6 @@ public class AuthResponse {
     private String role;
     private String firstName;
     private String lastName;
+    /** L-06 fix: expose userId so the frontend doesn't need to decode the JWT claim. */
+    private Long userId;
 }
