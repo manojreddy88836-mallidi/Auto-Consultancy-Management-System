@@ -9,10 +9,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.HashMap;
@@ -84,7 +86,7 @@ public class GlobalExceptionHandler {
                 HttpStatus.BAD_REQUEST);
     }
 
-    /** Handle Spring MVC 404 for unknown routes */
+    /** Handle Spring MVC 404 for unknown routes (Spring Boot 3+) */
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNoResourceFound(NoResourceFoundException ex) {
         return new ResponseEntity<>(
@@ -92,8 +94,41 @@ public class GlobalExceptionHandler {
                 HttpStatus.NOT_FOUND);
     }
 
+    /** Handle Spring MVC 404 for unknown routes (legacy / method-security proxy path) */
+    @ExceptionHandler(NoHandlerFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNoHandlerFound(NoHandlerFoundException ex) {
+        log.warn("No handler found: {} {}", ex.getHttpMethod(), ex.getRequestURL());
+        return new ResponseEntity<>(
+                ApiResponse.error("Endpoint not found: " + ex.getRequestURL()),
+                HttpStatus.NOT_FOUND);
+    }
+
+    /** Handle HTTP method not allowed (e.g., POST on a GET-only endpoint) */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex) {
+        log.warn("Method not allowed: {}", ex.getMessage());
+        return new ResponseEntity<>(
+                ApiResponse.error("HTTP method not allowed: " + ex.getMethod()),
+                HttpStatus.METHOD_NOT_ALLOWED);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleGlobalException(Exception ex) {
+        // Unwrap to find root cause for better 4xx mapping
+        Throwable root = ex;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        if (root instanceof NoResourceFoundException nrfe) {
+            return new ResponseEntity<>(
+                    ApiResponse.error("Endpoint not found: " + nrfe.getResourcePath()),
+                    HttpStatus.NOT_FOUND);
+        }
+        if (root instanceof AccessDeniedException) {
+            return new ResponseEntity<>(
+                    ApiResponse.error("Forbidden: Insufficient permissions"),
+                    HttpStatus.FORBIDDEN);
+        }
         log.error("Unhandled exception: {}", ex.getMessage(), ex);
         return new ResponseEntity<>(
                 ApiResponse.error("An unexpected error occurred. Please try again later."),
