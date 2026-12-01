@@ -348,11 +348,13 @@ public class WorkerTaskService {
                 .build();
         task = workerTaskRepo.save(task);
 
-        // Create sub-detail record
+        // Create sub-detail record and link @DBRef back to task so responses immediately include sub-details
         if (type == TaskType.REPAIR) {
             ServiceJob sj = ServiceJob.builder().workerTask(task).build();
             if (bike != null) sj.setRegistrationNumber(bike.getRegistrationNumber());
-            serviceJobRepo.save(sj);
+            sj = serviceJobRepo.save(sj);
+            task.setServiceJob(sj);
+            task = workerTaskRepo.save(task);
         } else if (type == TaskType.COLLECTION) {
             FinanceDetail fd = req.getFinanceDetailId() != null
                     ? financeDetailRepo.findById(req.getFinanceDetailId()).orElse(null) : null;
@@ -361,10 +363,14 @@ public class WorkerTaskService {
                     .financeDetail(fd)
                     .amountDue(req.getAmountDue())
                     .build();
-            paymentCollectionRepo.save(pc);
+            pc = paymentCollectionRepo.save(pc);
+            task.setPaymentCollection(pc);
+            task = workerTaskRepo.save(task);
         } else if (type == TaskType.VISIT) {
             FieldVisit fv = FieldVisit.builder().workerTask(task).build();
-            fieldVisitRepo.save(fv);
+            fv = fieldVisitRepo.save(fv);
+            task.setFieldVisit(fv);
+            task = workerTaskRepo.save(task);
         } else if (type == TaskType.RECOVERY) {
             BikeRecovery br = BikeRecovery.builder()
                     .workerTask(task)
@@ -372,7 +378,9 @@ public class WorkerTaskService {
                     .reason(req.getReason())
                     .authorizationNumber(req.getAuthorizationNumber())
                     .build();
-            bikeRecoveryRepo.save(br);
+            br = bikeRecoveryRepo.save(br);
+            task.setBikeRecovery(br);
+            task = workerTaskRepo.save(task);
         }
 
         // Notify worker

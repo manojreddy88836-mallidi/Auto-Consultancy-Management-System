@@ -121,65 +121,40 @@ public class BikeInventoryService {
     /** Admin: paginated list with filters — all filtering happens at DB level. */
     @Transactional(readOnly = true)
     public Page<BikeInventoryResponse> getAll(Long modelId, Long manufacturerId, String saleStatus, String search, Pageable pageable) {
-        // If no search term — use indexed Spring Data queries
-        if (search == null || search.isBlank()) {
-            Page<BikeInventory> page;
-            if (modelId != null && manufacturerId != null && saleStatus != null && !saleStatus.isBlank()) {
-                page = inventoryRepository.findByActiveTrueAndModelIdAndManufacturerIdAndSaleStatus(modelId, manufacturerId, saleStatus, pageable);
-            } else if (modelId != null && manufacturerId != null) {
-                page = inventoryRepository.findByActiveTrueAndModelIdAndManufacturerId(modelId, manufacturerId, pageable);
-            } else if (modelId != null && saleStatus != null && !saleStatus.isBlank()) {
-                page = inventoryRepository.findByActiveTrueAndModelIdAndSaleStatus(modelId, saleStatus, pageable);
-            } else if (manufacturerId != null && saleStatus != null && !saleStatus.isBlank()) {
-                page = inventoryRepository.findByActiveTrueAndManufacturerIdAndSaleStatus(manufacturerId, saleStatus, pageable);
-            } else if (modelId != null) {
-                page = inventoryRepository.findByActiveTrueAndModelId(modelId, pageable);
-            } else if (manufacturerId != null) {
-                page = inventoryRepository.findByActiveTrueAndManufacturerId(manufacturerId, pageable);
-            } else if (saleStatus != null && !saleStatus.isBlank()) {
-                page = inventoryRepository.findByActiveTrueAndSaleStatus(saleStatus, pageable);
-            } else {
-                page = inventoryRepository.findByActiveTrue(pageable);
-            }
-            return page.map(inv -> mapToResponse(inv, false));
+        String trimmedSearch = null;
+        if (search != null && !search.isBlank()) {
+            String bounded = search.length() > 200 ? search.substring(0, 200) : search;
+            String cleaned = bounded.replaceAll("[\\x00-\\x1F\\x7F]", "").trim();
+            if (!cleaned.isEmpty()) trimmedSearch = cleaned;
         }
 
-        // With search — use a two-step approach to handle @DBRef fields safely
-        // Step 1: resolve matching BikeModel IDs by modelName (regex query on bikeModel collection)
-        String escapedTerm = search.length() > 200 ? search.substring(0, 200) : search;
-        escapedTerm = escapedTerm.replaceAll("[\\x00-\\x1F\\x7F]", "").trim();
-        if (escapedTerm.isEmpty()) {
+        // Fast path when no filters or search are applied
+        if (trimmedSearch == null && modelId == null && manufacturerId == null && (saleStatus == null || saleStatus.isBlank())) {
             return inventoryRepository.findByActiveTrue(pageable).map(inv -> mapToResponse(inv, false));
         }
 
-        // Safe regex: escape special regex metacharacters
-        String safeEscaped = escapedTerm.replaceAll("([\\\\.*+?\\[\\]{}()^$|])", "\\\\$1");
-
-        // Step 1: Find BikeModel IDs that match the search term in modelName
-        List<Long> matchingModelIds = bikeModelRepository
-                .findByModelNameContainingIgnoreCase(escapedTerm)
-                .stream()
-                .map(BikeModel::getId)
-                .collect(Collectors.toList());
-
-        // Step 2: Build OR conditions using direct fields + bikeModel.$id DBRef
-        Criteria bikeCodeCrit = Criteria.where("bikeCode").regex(safeEscaped, "i");
-        Criteria regNumCrit = Criteria.where("registrationNumber").regex(safeEscaped, "i");
-        Criteria searchCriteria = matchingModelIds.isEmpty()
-                ? new Criteria().orOperator(bikeCodeCrit, regNumCrit)
-                : new Criteria().orOperator(bikeCodeCrit, regNumCrit,
-                        Criteria.where("bikeModel.$id").in(matchingModelIds));
-
         List<Criteria> filters = new java.util.ArrayList<>();
         filters.add(Criteria.where("active").is(true));
-        filters.add(searchCriteria);
+
+        if (trimmedSearch != null) {
+            String safeEscaped = trimmedSearch.replaceAll("([\\\\.*+?\\[\\]{}()^$|])", "\\\\$1");
+            List<Long> matchingModelIds = bikeModelRepository
+                    .findByModelNameContainingIgnoreCase(trimmedSearch)
+                    .stream().map(BikeModel::getId).collect(Collectors.toList());
+
+            Criteria bikeCodeCrit = Criteria.where("bikeCode").regex(safeEscaped, "i");
+            Criteria regNumCrit = Criteria.where("registrationNumber").regex(safeEscaped, "i");
+            Criteria searchCriteria = matchingModelIds.isEmpty()
+                    ? new Criteria().orOperator(bikeCodeCrit, regNumCrit)
+                    : new Criteria().orOperator(bikeCodeCrit, regNumCrit, Criteria.where("bikeModel.$id").in(matchingModelIds));
+            filters.add(searchCriteria);
+        }
 
         if (modelId != null) {
             filters.add(Criteria.where("bikeModel.$id").is(modelId));
         }
         if (manufacturerId != null) {
-            List<Long> brandModelIds = bikeModelRepository.findByManufacturerId(manufacturerId)
-                    .stream().map(BikeModel::getId).collect(Collectors.toList());
+            List<Long> brandModelIds = getModelIdsByManufacturer(manufacturerId);
             if (brandModelIds.isEmpty()) {
                 return Page.empty(pageable);
             }
@@ -196,12 +171,33 @@ public class BikeInventoryService {
         return new PageImpl<>(results.stream().map(inv -> mapToResponse(inv, false)).collect(Collectors.toList()), pageable, total);
     }
 
+    /** Resolve BikeModel IDs for a manufacturer — handles both @DBRef manufacturer.$id and legacy embedded docs. */
+    private List<Long> getModelIdsByManufacturer(Long manufacturerId) {
+        Query mq = new Query(Criteria.where("manufacturer.$id").is(manufacturerId));
+        List<Long> ids = mongoTemplate.find(mq, BikeModel.class).stream()
+                .map(BikeModel::getId).collect(Collectors.toList());
+        if (!ids.isEmpty()) return ids;
+        return bikeModelRepository.findByManufacturerId(manufacturerId).stream()
+                .map(BikeModel::getId).collect(Collectors.toList());
+    }
+
     /** Customer: only AVAILABLE bikes with at least one image */
     @Transactional(readOnly = true)
     public List<BikeInventoryResponse> getAvailableForCustomers(Long manufacturerId, String search) {
-        List<BikeInventory> list = manufacturerId != null
-                ? inventoryRepository.findAvailableWithImagesByManufacturer(manufacturerId)
-                : inventoryRepository.findAvailableWithImages();
+        List<BikeInventory> list;
+        if (manufacturerId != null) {
+            List<Long> brandModelIds = getModelIdsByManufacturer(manufacturerId);
+            if (brandModelIds.isEmpty()) {
+                list = java.util.Collections.emptyList();
+            } else {
+                Query q = new Query(Criteria.where("saleStatus").is(SaleStatus.AVAILABLE)
+                        .and("active").is(true)
+                        .and("bikeModel.$id").in(brandModelIds));
+                list = mongoTemplate.find(q, BikeInventory.class);
+            }
+        } else {
+            list = inventoryRepository.findAvailableWithImages();
+        }
 
         if (search != null && !search.isBlank()) {
             String q = search.toLowerCase();

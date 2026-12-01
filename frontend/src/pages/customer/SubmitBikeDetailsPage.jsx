@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import {
@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import useAuth from '../../hooks/useAuth';
 import * as applicationApi from '../../api/applicationApi';
+import { getCustomerProfile } from '../../api/customerApi';
 import { uploadDocument } from '../../api/documentApi';
 import { INDIAN_STATES, IDENTITY_PROOF_TYPES, PAYMENT_METHODS } from '../../utils/constants';
 import { calculateEMI, fmtINR } from '../../utils/emiCalculator';
@@ -99,6 +100,29 @@ export default function SubmitBikeDetailsPage() {
   // ── Documents state ──────────────────────────────────────────────────────
   const [documents, setDocuments] = useState({});
   const [errors,    setErrors]    = useState({});
+
+  // Pre-fill Step 1 fields from saved customer profile
+  useEffect(() => {
+    getCustomerProfile()
+      .then(res => {
+        const p = res.data?.data;
+        if (!p) return;
+        setCustomer(prev => ({
+          ...prev,
+          fullName:            prev.fullName || `${p.user?.firstName || ''} ${p.user?.lastName || ''}`.trim(),
+          phone:               prev.phone || p.user?.phone || '',
+          email:               prev.email || p.user?.email || '',
+          dob:                 prev.dob || p.dateOfBirth || '',
+          address:             prev.address || p.address || '',
+          city:                prev.city || p.city || '',
+          state:               prev.state || p.state || '',
+          pincode:             prev.pincode || p.pincode || '',
+          identityProofType:   prev.identityProofType || p.identityProof || '',
+          identityProofNumber: prev.identityProofNumber || p.identityProofNumber || '',
+        }));
+      })
+      .catch(() => {});
+  }, []);
 
   // ── EMI calculation ──────────────────────────────────────────────────────
   const emiResult = useMemo(() => {
@@ -193,18 +217,21 @@ export default function SubmitBikeDetailsPage() {
   const handleSubmit = async () => {
     setSubmitting(true);
     try {
-      // 1. Create application with bikeInventoryId — backend auto-fills BikeDetail
-      const appRes = await applicationApi.createApplication(bikeInventoryId);
-      const appId  = appRes.data?.data?.id;
-      if (!appId) throw new Error('Failed to create application');
-      setApplicationId(appId);
+      // 1. Reuse existing draft or create application with bikeInventoryId
+      let appId = applicationId;
+      if (!appId) {
+        const appRes = await applicationApi.createApplication(bikeInventoryId);
+        appId = appRes.data?.data?.id;
+        if (!appId) throw new Error('Failed to create application');
+        setApplicationId(appId);
+      }
 
       // 2. Save finance details
       await applicationApi.updateFinanceDetails(appId, {
         underFinance:          finance.underFinance,
-        loanAmount:            finance.loanAmount            ? parseFloat(finance.loanAmount)            : null,
-        annualInterestRate:    finance.annualInterestRate !== '' ? parseFloat(finance.annualInterestRate) : 0,
-        tenureMonths:          finance.tenureMonths           ? parseInt(finance.tenureMonths)              : null,
+        loanAmount:            finance.underFinance && finance.loanAmount            ? parseFloat(finance.loanAmount)            : null,
+        annualInterestRate:    finance.underFinance ? (finance.annualInterestRate !== '' ? parseFloat(finance.annualInterestRate) : 0) : null,
+        tenureMonths:          finance.underFinance && finance.tenureMonths          ? parseInt(finance.tenureMonths)              : null,
         financeCompany:        finance.financeCompany,
         loanAccountNumber:     finance.loanAccountNumber,
         loanStartDate:         finance.loanStartDate         || null,

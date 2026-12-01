@@ -193,7 +193,7 @@ function OfferPanel({ bike, currentOffer, onOfferSubmitted }) {
                   onChange={e => setAmount(e.target.value)}
                   placeholder={bike.price ? `Max ${fmtINR(bike.price)}` : 'Enter amount'}
                   min={1}
-                  step={100}
+                  step={1}
                   required
                   className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-gray-200 focus:border-[#1E88E5] focus:ring-2 focus:ring-blue-500/20 outline-none text-sm font-medium"
                 />

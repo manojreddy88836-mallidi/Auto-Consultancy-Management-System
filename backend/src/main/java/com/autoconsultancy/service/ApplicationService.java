@@ -47,6 +47,7 @@ public class ApplicationService {
     private final FinanceDetailRepository financeDetailRepository;
     private final BikeInventoryRepository bikeInventoryRepository;
     private final BikeInventoryImageRepository bikeInventoryImageRepository;
+    private final DocumentRepository documentRepository;
     private final EmiOverdueService emiOverdueService;
     private final MongoTemplate mongoTemplate;
 
@@ -165,6 +166,9 @@ public class ApplicationService {
                 throw new BadRequestException("Bike cannot be applied for: no images uploaded.");
             }
 
+            // Persist Application first so @DBRef back-reference in BikeDetail has a non-null ID
+            app = applicationRepository.save(app);
+
             // Pre-fill BikeDetail with inventory + model data
             BikeModel bikeModel = inventory.getBikeModel();
             BikeDetail bd = new BikeDetail();
@@ -172,6 +176,7 @@ public class ApplicationService {
             bd.setManufacturer(bikeModel.getManufacturer());
             bd.setBikeModel(bikeModel);
             bd.setBikeInventory(inventory);
+            bd = bikeDetailRepository.save(bd);
             app.setBikeDetail(bd);
 
         } else if (request != null && request.getBikeModelId() != null) {
@@ -185,10 +190,13 @@ public class ApplicationService {
                 throw new BadRequestException("This bike is currently not available for sale.");
             }
 
+            app = applicationRepository.save(app);
+
             BikeDetail bd = new BikeDetail();
             bd.setApplication(app);
             bd.setManufacturer(bikeModel.getManufacturer());
             bd.setBikeModel(bikeModel);
+            bd = bikeDetailRepository.save(bd);
             app.setBikeDetail(bd);
         }
 
@@ -267,9 +275,12 @@ public class ApplicationService {
                     .build();
         }
 
-        // Map documents
-        List<DocumentResponse> docs = app.getDocuments() == null ? Collections.emptyList() :
-                app.getDocuments().stream().map(doc -> DocumentResponse.builder()
+        // Map documents — fetch via DocumentRepository because uploads do not mutate app.documents DBRef list
+        List<com.autoconsultancy.entity.Document> docEntities =
+                (app.getDocuments() != null && !app.getDocuments().isEmpty())
+                        ? app.getDocuments()
+                        : documentRepository.findByApplicationId(id);
+        List<DocumentResponse> docs = docEntities.stream().map(doc -> DocumentResponse.builder()
                         .id(doc.getId())
                         .applicationId(app.getId())
                         .documentType(doc.getDocumentType())
@@ -287,9 +298,12 @@ public class ApplicationService {
                                 doc.getReviewedBy().getFirstName() + " " + doc.getReviewedBy().getLastName() : null)
                         .build()).collect(Collectors.toList());
 
-        // Map status history
-        List<StatusHistoryResponse> history = app.getStatusHistory() == null ? Collections.emptyList() :
-                app.getStatusHistory().stream().map(h -> StatusHistoryResponse.builder()
+        // Map status history — fetch via statusHistoryRepository when app.statusHistory DBRef list is empty
+        List<ApplicationStatusHistory> historyEntities =
+                (app.getStatusHistory() != null && !app.getStatusHistory().isEmpty())
+                        ? app.getStatusHistory()
+                        : statusHistoryRepository.findByApplicationId(id);
+        List<StatusHistoryResponse> history = historyEntities.stream().map(h -> StatusHistoryResponse.builder()
                         .id(h.getId())
                         .previousStatus(h.getPreviousStatus())
                         .newStatus(h.getNewStatus())
@@ -577,6 +591,8 @@ public class ApplicationService {
         assignment.setAssignedAt(LocalDateTime.now());
         assignment.setNotes(request.getNotes());
         assignment.setActive(true);
+        // Save child WorkerAssignment first so MongoDB @DBRef has a non-null ID
+        assignment = workerAssignmentRepository.save(assignment);
         app.setWorkerAssignment(assignment);
         
         app.setStatus(Application.ApplicationStatus.WORKER_ASSIGNED);
@@ -658,9 +674,18 @@ public class ApplicationService {
     @Transactional(readOnly = true)
     public List<ApplicationResponse> getAssignedApplications(String email) {
         User user = userRepository.findByEmail(email).orElseThrow();
-        return applicationRepository.findByWorkerUserId(user.getId()).stream()
-                .map(this::mapToSummary)
+        // Query WorkerAssignment directly via @DBRef worker.$id (avoids broken 3-hop @DBRef dot query)
+        Query q = new Query(Criteria.where("worker.$id").is(user.getId()).and("active").is(true));
+        List<Long> appIds = mongoTemplate.find(q, WorkerAssignment.class).stream()
+                .map(WorkerAssignment::getApplication)
+                .filter(java.util.Objects::nonNull)
+                .map(Application::getId)
+                .distinct()
                 .collect(Collectors.toList());
+        if (appIds.isEmpty()) return Collections.emptyList();
+        List<Application> apps = new java.util.ArrayList<>();
+        applicationRepository.findAllById(appIds).forEach(apps::add);
+        return apps.stream().map(this::mapToSummary).collect(Collectors.toList());
     }
 
     /**

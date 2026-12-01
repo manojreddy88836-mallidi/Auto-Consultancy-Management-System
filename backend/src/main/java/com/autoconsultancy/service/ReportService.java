@@ -2,12 +2,16 @@ package com.autoconsultancy.service;
 
 import com.autoconsultancy.entity.Application;
 import com.autoconsultancy.entity.Application.ApplicationStatus;
+import com.autoconsultancy.entity.BikeDetail;
+import com.autoconsultancy.entity.FinanceDetail;
+import com.autoconsultancy.entity.WorkerAssignment;
 import com.autoconsultancy.repository.ApplicationRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.aggregation.AggregationResults;
 import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -92,24 +96,14 @@ public class ReportService {
     }
 
     /**
-     * Finance vs non-finance stats — uses MongoDB aggregation $group on financeDetail.underFinance.
+     * Finance vs non-finance stats — queries FinanceDetail directly (since Application.financeDetail is @DBRef).
      */
     @Transactional(readOnly = true)
     public Map<String, Long> getFinanceStats() {
-        Aggregation agg = Aggregation.newAggregation(
-                Aggregation.group("financeDetail.underFinance").count().as("count")
-        );
-        AggregationResults<Map> results = mongoTemplate.aggregate(agg, "applications", Map.class);
-
-        long underFinance = 0L;
-        long notUnderFinance = 0L;
-        for (Map doc : results.getMappedResults()) {
-            Object id = doc.get("_id");
-            Number cnt = (Number) doc.get("count");
-            if (cnt == null) continue;
-            if (Boolean.TRUE.equals(id)) underFinance = cnt.longValue();
-            else notUnderFinance += cnt.longValue();
-        }
+        long underFinance = mongoTemplate.count(
+                new Query(Criteria.where("underFinance").is(true)), FinanceDetail.class);
+        long totalApps = applicationRepository.count();
+        long notUnderFinance = Math.max(0L, totalApps - underFinance);
 
         Map<String, Long> result = new LinkedHashMap<>();
         result.put("underFinance",    underFinance);
@@ -118,53 +112,51 @@ public class ReportService {
     }
 
     /**
-     * Applications by manufacturer — uses $group aggregation on embedded manufacturer.name.
+     * Applications by manufacturer — resolves @DBRef Manufacturer via BikeDetail records.
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> getManufacturerStats() {
-        Aggregation agg = Aggregation.newAggregation(
-                Aggregation.match(Criteria.where("bikeDetail.manufacturer.name").exists(true).ne(null)),
-                Aggregation.group("bikeDetail.manufacturer.name").count().as("count"),
-                Aggregation.sort(org.springframework.data.domain.Sort.Direction.DESC, "count"),
-                Aggregation.limit(7)
-        );
-        AggregationResults<Map> results = mongoTemplate.aggregate(agg, "applications", Map.class);
-
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (Map doc : results.getMappedResults()) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("name", doc.get("_id"));
-            Number cnt = (Number) doc.get("count");
-            item.put("count", cnt != null ? cnt.longValue() : 0L);
-            result.add(item);
+        Map<String, Long> counts = new HashMap<>();
+        for (BikeDetail bd : mongoTemplate.findAll(BikeDetail.class)) {
+            if (bd.getManufacturer() != null && bd.getManufacturer().getName() != null) {
+                counts.merge(bd.getManufacturer().getName(), 1L, Long::sum);
+            }
         }
-        return result;
+        return counts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .limit(7)
+                .map(e -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", e.getKey());
+                    item.put("count", e.getValue());
+                    return item;
+                })
+                .collect(Collectors.toList());
     }
 
     /**
-     * Applications by assigned worker — uses $group aggregation on embedded worker name fields.
+     * Applications by assigned worker — resolves @DBRef Worker/User via active WorkerAssignment records.
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> getApplicationsByWorker() {
-        Aggregation agg = Aggregation.newAggregation(
-                Aggregation.match(Criteria.where("workerAssignment.worker.user.firstName").exists(true).ne(null)),
-                Aggregation.project()
-                        .andExpression("concat(workerAssignment.worker.user.firstName, ' ', workerAssignment.worker.user.lastName)")
-                        .as("workerName"),
-                Aggregation.group("workerName").count().as("count"),
-                Aggregation.sort(org.springframework.data.domain.Sort.Direction.DESC, "count"),
-                Aggregation.limit(10)
-        );
-        AggregationResults<Map> results = mongoTemplate.aggregate(agg, "applications", Map.class);
-
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (Map doc : results.getMappedResults()) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("name", doc.get("_id"));
-            Number cnt = (Number) doc.get("count");
-            item.put("count", cnt != null ? cnt.longValue() : 0L);
-            result.add(item);
+        Map<String, Long> counts = new HashMap<>();
+        List<WorkerAssignment> assignments = mongoTemplate.find(
+                new Query(Criteria.where("active").is(true)), WorkerAssignment.class);
+        for (WorkerAssignment wa : assignments) {
+            if (wa.getWorker() != null && wa.getWorker().getUser() != null) {
+                String name = (wa.getWorker().getUser().getFirstName() + " " + wa.getWorker().getUser().getLastName()).trim();
+                if (!name.isEmpty()) counts.merge(name, 1L, Long::sum);
+            }
         }
-        return result;
+        return counts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .limit(10)
+                .map(e -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", e.getKey());
+                    item.put("count", e.getValue());
+                    return item;
+                })
+                .collect(Collectors.toList());
     }
 }

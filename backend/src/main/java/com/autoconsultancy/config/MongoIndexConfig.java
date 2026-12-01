@@ -153,10 +153,14 @@ public class MongoIndexConfig {
                     ex.getMessage());
         }
 
-        // Used by: findByActiveTrueAndManufacturerId
-        ops.ensureIndex(new CompoundIndexDefinition(
-                new Document("active", 1).append("bikeModel.manufacturer.id", 1))
-                .named("idx_bikeinventory_active_manufacturerId"));
+        // Used by: findByActiveTrueAndManufacturerId (skip safely if @DBRef mapping collides with bikeModel index)
+        try {
+            ops.ensureIndex(new CompoundIndexDefinition(
+                    new Document("active", 1).append("bikeModel.manufacturer.id", 1))
+                    .named("idx_bikeinventory_active_manufacturerId"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] idx_bikeinventory_active_manufacturerId skipped: {}", ex.getMessage());
+        }
 
         // Used by: countBySaleStatus
         ops.ensureIndex(new Index().on("saleStatus", Sort.Direction.ASC).named("idx_bikeinventory_saleStatus"));

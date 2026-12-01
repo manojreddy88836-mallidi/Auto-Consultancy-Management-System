@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Car, FileCheck, Search, Banknote, CheckCircle, ChevronRight } from 'lucide-react';
+import { Car, FileCheck, Search, Banknote, CheckCircle, ChevronRight, Menu, X } from 'lucide-react';
 
 const HomePage = () => {
   const [scrolled, setScrolled] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 50);
@@ -14,11 +15,11 @@ const HomePage = () => {
   return (
     <div className="min-h-screen font-sans bg-[#F8FAFC]">
       {/* Navbar */}
-      <nav className={`fixed w-full z-50 transition-all duration-300 ${scrolled ? 'bg-white/90 backdrop-blur-md shadow-sm py-3' : 'bg-transparent py-5'}`}>
+      <nav className={`fixed w-full z-50 transition-all duration-300 ${scrolled || mobileMenuOpen ? 'bg-white/95 backdrop-blur-md shadow-sm py-3' : 'bg-transparent py-5'}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex justify-between items-center">
           <Link to="/" className="flex items-center gap-2">
-            <Car className={`h-8 w-8 ${scrolled ? 'text-[#1E88E5]' : 'text-[#1E88E5]'}`} />
-            <span className={`text-xl font-bold ${scrolled ? 'text-[#0F1B35]' : 'text-white'}`}>Auto Consultancy</span>
+            <Car className="h-8 w-8 text-[#1E88E5]" />
+            <span className={`text-xl font-bold ${scrolled || mobileMenuOpen ? 'text-[#0F1B35]' : 'text-white'}`}>Auto Consultancy</span>
           </Link>
           <div className="hidden md:flex items-center space-x-8">
             <Link to="/about" className={`font-medium hover:text-[#1E88E5] transition-colors ${scrolled ? 'text-gray-600' : 'text-gray-200'}`}>About</Link>
@@ -31,7 +32,26 @@ const HomePage = () => {
               </Link>
             </div>
           </div>
+          <button
+            type="button"
+            aria-label="Toggle navigation menu"
+            onClick={() => setMobileMenuOpen(o => !o)}
+            className={`md:hidden p-2 rounded-lg transition-colors ${scrolled || mobileMenuOpen ? 'text-[#0F1B35] hover:bg-gray-100' : 'text-white hover:bg-white/10'}`}
+          >
+            {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
+          </button>
         </div>
+        {mobileMenuOpen && (
+          <div className="md:hidden bg-white border-t border-gray-100 px-4 py-4 space-y-3 shadow-lg">
+            <Link to="/about" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-gray-700 font-medium hover:text-[#1E88E5]">About</Link>
+            <Link to="/services" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-gray-700 font-medium hover:text-[#1E88E5]">Services</Link>
+            <Link to="/contact" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-gray-700 font-medium hover:text-[#1E88E5]">Contact</Link>
+            <div className="pt-2 border-t border-gray-100 flex gap-3">
+              <Link to="/login" onClick={() => setMobileMenuOpen(false)} className="flex-1 text-center py-2.5 rounded-xl border border-gray-200 text-[#0F1B35] font-semibold">Login</Link>
+              <Link to="/register" onClick={() => setMobileMenuOpen(false)} className="flex-1 text-center py-2.5 rounded-xl bg-[#1E88E5] text-white font-semibold">Register</Link>
+            </div>
+          </div>
+        )}
       </nav>
 
       {/* Hero */}

@@ -18,8 +18,8 @@ public class FinanceDetailRequest {
     @Digits(integer = 10, fraction = 2, message = "Loan amount must have at most 2 decimal places")
     private BigDecimal loanAmount;
 
-    /** Annual interest rate in percent, e.g. 12.0 for 12%. */
-    @DecimalMin(value = "0.01", message = "Interest rate must be greater than 0")
+    /** Annual interest rate in percent, e.g. 12.0 for 12% (0 allowed for 0% EMI or non-finance). */
+    @DecimalMin(value = "0.00", message = "Interest rate cannot be negative")
     @DecimalMax(value = "100.00", message = "Interest rate must not exceed 100%")
     @Digits(integer = 3, fraction = 4, message = "Invalid interest rate format")
     private BigDecimal annualInterestRate;

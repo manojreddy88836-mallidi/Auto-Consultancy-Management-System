@@ -51,9 +51,8 @@ public interface ApplicationRepository extends MongoRepository<Application, Long
 
     /**
      * Returns the single highest application ID without scanning the entire collection.
-     * Uses a sort + limit(1) + projection so MongoDB only reads one document.
+     * Uses Spring Data derived Top query (applies limit(1) properly; @Query overrides Top limit).
      */
-    @Query(value = "{}", sort = "{'_id':-1}", fields = "{'_id':1}")
     java.util.Optional<Application> findTopByOrderByIdDesc();
 
     default Long findMaxId() {

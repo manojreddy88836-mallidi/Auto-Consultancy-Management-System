@@ -126,6 +126,7 @@ export default function BikesPage() {
 
   const openEdit = (b) => {
     setEditBike(b);
+    if (models.length === 0) fetchModelsForBrand('');
     setForm({
       bikeModelId: b.bikeModelId || '', bikeCode: b.bikeCode || '',
       registrationNumber: b.registrationNumber || '', price: b.price || '',

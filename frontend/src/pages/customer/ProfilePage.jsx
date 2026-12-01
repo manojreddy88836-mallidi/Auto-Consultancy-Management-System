@@ -118,13 +118,13 @@ const ProfilePage = () => {
           <div className="absolute inset-0 opacity-20"
             style={{ backgroundImage:'radial-gradient(circle at 70% 50%, white 1px, transparent 1px)', backgroundSize:'24px 24px' }}/>
         </div>
-        <div className="px-6 pb-6">
+        <div className="px-6 pb-6 relative z-10">
           <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 -mt-12 mb-4">
-            <div className="flex items-end gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-4">
               <div className="w-24 h-24 rounded-2xl bg-gradient-to-br from-[#0F1B35] to-[#1E88E5] flex items-center justify-center text-white text-3xl font-bold border-4 border-white shadow-xl flex-shrink-0">
                 {(f('firstName')[0] || '?').toUpperCase()}{(f('lastName')[0] || '').toUpperCase()}
               </div>
-              <div className="pb-1">
+              <div className="pb-1 sm:pt-14">
                 <h1 className="text-xl font-bold text-gray-900">{displayName}</h1>
                 <p className="text-sm text-gray-400">{user?.email}</p>
                 <div className="flex items-center gap-2 mt-1.5">

@@ -2,13 +2,22 @@ package com.autoconsultancy.service;
 
 import com.autoconsultancy.dto.request.CreateWorkerRequest;
 import com.autoconsultancy.dto.response.WorkerDashboardStats;
+import com.autoconsultancy.entity.Application;
 import com.autoconsultancy.entity.User;
 import com.autoconsultancy.entity.Worker;
+import com.autoconsultancy.entity.WorkerAssignment;
 import com.autoconsultancy.entity.WorkerTask;
 import com.autoconsultancy.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -19,6 +28,7 @@ public class WorkerService {
     private final ApplicationRepository applicationRepository;
     private final DocumentRepository documentRepository;
     private final WorkerTaskRepository workerTaskRepository;
+    private final MongoTemplate mongoTemplate;
 
     @Transactional(readOnly = true)
     public Worker getProfile(String email) {
@@ -40,11 +50,31 @@ public class WorkerService {
         User user = userRepository.findByEmail(email).orElseThrow();
         Long userId = user.getId();
 
-        long totalAssigned       = applicationRepository.countActiveAssignmentsByWorkerUserId(userId);
-        long pendingVerification = applicationRepository.countPendingVerificationByWorkerUserId(userId);
-        long completed           = applicationRepository.countCompletedByWorkerUserId(userId);
-        long documentsToReview   = documentRepository.countByStatus("UNDER_REVIEW");
-        long financeToVerify     = applicationRepository.countPendingVerificationByWorkerUserId(userId);
+        // Resolve assignments specifically for this worker via worker.$id @DBRef
+        Query waQuery = new Query(Criteria.where("worker.$id").is(userId).and("active").is(true));
+        List<Long> assignedAppIds = mongoTemplate.find(waQuery, WorkerAssignment.class).stream()
+                .map(WorkerAssignment::getApplication)
+                .filter(Objects::nonNull)
+                .map(Application::getId)
+                .distinct()
+                .collect(Collectors.toList());
+
+        long totalAssigned = 0;
+        long pendingVerification = 0;
+        long completed = 0;
+        if (!assignedAppIds.isEmpty()) {
+            totalAssigned = assignedAppIds.size();
+            for (Application app : applicationRepository.findAllById(assignedAppIds)) {
+                if (app.getStatus() == Application.ApplicationStatus.DOCUMENT_VERIFICATION
+                        || app.getStatus() == Application.ApplicationStatus.FINANCE_VERIFICATION) {
+                    pendingVerification++;
+                } else if (app.getStatus() == Application.ApplicationStatus.COMPLETED) {
+                    completed++;
+                }
+            }
+        }
+        long documentsToReview = documentRepository.countByStatus("UNDER_REVIEW");
+        long financeToVerify   = pendingVerification;
 
         Long wid = userId;
         long totalTasks    = workerTaskRepository.countByWorkerIdAndStatus(wid, WorkerTask.TaskStatus.ASSIGNED)

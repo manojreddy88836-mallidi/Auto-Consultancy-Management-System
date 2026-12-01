@@ -245,7 +245,7 @@ export default function AdminOffersPage() {
   };
 
   const STATUS_FILTERS = ['', 'PENDING', 'COUNTER_OFFER', 'ACCEPTED', 'COUNTER_ACCEPTED', 'REJECTED', 'WITHDRAWN'];
-  const pendingCount = offers.filter(o => o.status === 'PENDING' || o.status === 'COUNTER_OFFER').length;
+  const pendingCount = offers.filter(o => o.status === 'PENDING').length;
 
   return (
     <div className="space-y-5">
