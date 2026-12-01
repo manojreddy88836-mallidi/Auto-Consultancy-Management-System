@@ -144,40 +144,55 @@ public class BikeInventoryService {
             return page.map(inv -> mapToResponse(inv, false));
         }
 
-        // With search — use MongoTemplate regex (DB-level, no full load into memory)
+        // With search — use a two-step approach to handle @DBRef fields safely
+        // Step 1: resolve matching BikeModel IDs by modelName (regex query on bikeModel collection)
         String escapedTerm = search.length() > 200 ? search.substring(0, 200) : search;
         escapedTerm = escapedTerm.replaceAll("[\\x00-\\x1F\\x7F]", "").trim();
         if (escapedTerm.isEmpty()) {
             return inventoryRepository.findByActiveTrue(pageable).map(inv -> mapToResponse(inv, false));
         }
-        // Use raw BSON to bypass Spring Data @DBRef path validator
-        // bikeModel is @DBRef so "bikeModel.modelName" would fail Criteria path mapping
-        String safeEscaped = escapedTerm.replace("\\", "\\\\").replace(".", "\\.")
-                                        .replace("*", "\\*").replace("+", "\\+")
-                                        .replace("?", "\\?").replace("[", "\\[")
-                                        .replace("]", "\\]").replace("{", "\\{")
-                                        .replace("}", "\\}").replace("^", "\\^");
 
-        org.bson.Document regexDoc = new org.bson.Document("$regex", safeEscaped)
-                .append("$options", "i");
+        // Safe regex: escape special regex metacharacters
+        String safeEscaped = escapedTerm.replaceAll("([\\\\.*+?\\[\\]{}()^$|])", "\\\\$1");
 
-        java.util.List<org.bson.Document> orConditions = java.util.Arrays.asList(
-                new org.bson.Document("bikeModel.modelName", regexDoc),
-                new org.bson.Document("bikeCode", regexDoc),
-                new org.bson.Document("registrationNumber", regexDoc)
-        );
+        // Step 1: Find BikeModel IDs that match the search term in modelName
+        List<Long> matchingModelIds = bikeModelRepository
+                .findByModelNameContainingIgnoreCase(escapedTerm)
+                .stream()
+                .map(BikeModel::getId)
+                .collect(Collectors.toList());
 
-        org.bson.Document filterDoc = new org.bson.Document("active", true)
-                .append("$or", orConditions);
-        if (modelId != null) filterDoc.append("bikeModel.id", modelId);
-        if (manufacturerId != null) filterDoc.append("bikeModel.manufacturer.id", manufacturerId);
-        if (saleStatus != null && !saleStatus.isBlank()) filterDoc.append("saleStatus", saleStatus);
+        // Step 2: Build OR conditions using direct fields + bikeModel.$id DBRef
+        Criteria bikeCodeCrit = Criteria.where("bikeCode").regex(safeEscaped, "i");
+        Criteria regNumCrit = Criteria.where("registrationNumber").regex(safeEscaped, "i");
+        Criteria searchCriteria = matchingModelIds.isEmpty()
+                ? new Criteria().orOperator(bikeCodeCrit, regNumCrit)
+                : new Criteria().orOperator(bikeCodeCrit, regNumCrit,
+                        Criteria.where("bikeModel.$id").in(matchingModelIds));
 
-        org.springframework.data.mongodb.core.query.BasicQuery bq =
-                new org.springframework.data.mongodb.core.query.BasicQuery(filterDoc.toJson());
-        long total = mongoTemplate.count(bq, BikeInventory.class);
-        bq.with(pageable);
-        List<BikeInventory> results = mongoTemplate.find(bq, BikeInventory.class);
+        List<Criteria> filters = new java.util.ArrayList<>();
+        filters.add(Criteria.where("active").is(true));
+        filters.add(searchCriteria);
+
+        if (modelId != null) {
+            filters.add(Criteria.where("bikeModel.$id").is(modelId));
+        }
+        if (manufacturerId != null) {
+            List<Long> brandModelIds = bikeModelRepository.findByManufacturerId(manufacturerId)
+                    .stream().map(BikeModel::getId).collect(Collectors.toList());
+            if (brandModelIds.isEmpty()) {
+                return Page.empty(pageable);
+            }
+            filters.add(Criteria.where("bikeModel.$id").in(brandModelIds));
+        }
+        if (saleStatus != null && !saleStatus.isBlank()) {
+            filters.add(Criteria.where("saleStatus").is(saleStatus));
+        }
+
+        Query q = new Query(new Criteria().andOperator(filters.toArray(new Criteria[0])));
+        long total = mongoTemplate.count(q, BikeInventory.class);
+        q.with(pageable);
+        List<BikeInventory> results = mongoTemplate.find(q, BikeInventory.class);
         return new PageImpl<>(results.stream().map(inv -> mapToResponse(inv, false)).collect(Collectors.toList()), pageable, total);
     }
 

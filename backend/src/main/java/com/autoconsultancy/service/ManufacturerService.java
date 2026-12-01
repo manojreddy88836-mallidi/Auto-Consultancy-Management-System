@@ -58,4 +58,11 @@ public class ManufacturerService {
         manufacturer.setActive(false);
         manufacturerRepository.save(manufacturer);
     }
+
+    public Manufacturer activate(Long id) {
+        Manufacturer manufacturer = manufacturerRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Brand not found"));
+        manufacturer.setActive(true);
+        return manufacturerRepository.save(manufacturer);
+    }
 }

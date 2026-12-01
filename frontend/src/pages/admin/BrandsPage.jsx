@@ -42,8 +42,8 @@ const BrandsPage = () => {
   const fetchBrands = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await brandApi.getAllBrands();
-      const data = res.data?.data || res.data || [];
+      const res = await brandApi.getBrandsAdmin({ page: 0, size: 200 });
+      const data = res.data?.data?.content ?? res.data?.data ?? res.data ?? [];
       setBrands(Array.isArray(data) ? data : []);
     } catch {
       toast.error('Failed to load brands');
@@ -89,7 +89,7 @@ const BrandsPage = () => {
 
   const handleToggle = async (item) => {
     try {
-      await brandApi.toggleBrand(item.id);
+      await brandApi.toggleBrand(item.id, item.active);
       toast.success(`${item.name} ${item.active ? 'deactivated' : 'activated'} successfully`);
       fetchBrands();
     } catch {

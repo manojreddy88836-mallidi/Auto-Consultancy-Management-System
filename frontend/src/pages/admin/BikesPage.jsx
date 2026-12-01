@@ -264,7 +264,7 @@ export default function BikesPage() {
   const imgSrc = (bike) =>
     bike.primaryImageUrl ? `${BACKEND_BASE}${bike.primaryImageUrl}` : null;
 
-  const fmtPrice = (p) => p ? `â‚¹${Number(p).toLocaleString('en-IN')}` : 'â€”';
+  const fmtPrice = (p) => p ? `₹${Number(p).toLocaleString('en-IN')}` : '—';
 
   // â”€â”€â”€ UI â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   return (
@@ -333,7 +333,7 @@ export default function BikesPage() {
       {totalPages > 1 && (
         <div className="flex items-center justify-between border-t border-gray-200 pt-4">
           <p className="text-sm text-gray-500">
-            Page {page + 1} of {totalPages} Â· {totalCount} bikes
+            Page {page + 1} of {totalPages} · {totalCount} bikes
           </p>
           <div className="flex gap-2">
             <button disabled={page === 0} onClick={() => setPage(p => p - 1)}
@@ -369,7 +369,7 @@ export default function BikesPage() {
                     <option value="">Select Bike Model</option>
                     {models.map(m => (
                       <option key={m.id} value={m.id}>
-                        {m.manufacturerName} Â· {m.modelName}{m.category ? ` (${m.category})` : ''}
+                        {m.manufacturerName} · {m.modelName}{m.category ? ` (${m.category})` : ''}
                       </option>
                     ))}
                   </select>
@@ -387,7 +387,7 @@ export default function BikesPage() {
                     className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300" />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Price (â‚¹)</label>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Price (₹)</label>
                   <input type="number" value={form.price} placeholder="185000"
                     onChange={e => setForm(f => ({ ...f, price: e.target.value }))}
                     className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300" />
@@ -459,7 +459,7 @@ export default function BikesPage() {
                 <h2 className="font-semibold text-gray-900">Image Manager</h2>
                 <p className="text-xs text-gray-500 mt-0.5">
                   {imgBike.manufacturerName} {imgBike.modelName}
-                  {imgBike.bikeCode ? ` Â· ${imgBike.bikeCode}` : ''}
+                  {imgBike.bikeCode ? ` · ${imgBike.bikeCode}` : ''}
                   <span className="ml-2 font-medium">{images.length} image{images.length !== 1 ? 's' : ''}</span>
                 </p>
               </div>
@@ -480,7 +480,7 @@ export default function BikesPage() {
                 <p className="text-sm font-medium text-gray-600">
                   {uploading ? 'Uploading...' : 'Click or drag & drop to upload images'}
                 </p>
-                <p className="text-xs text-gray-400 mt-1">JPG, PNG, WEBP Â· Max 10MB each Â· Multiple files supported</p>
+                <p className="text-xs text-gray-400 mt-1">JPG, PNG, WEBP · Max 10MB each · Multiple files supported</p>
                 <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp"
                   multiple className="hidden"
                   onChange={e => handleMultiUpload(e.target.files)} />
@@ -638,7 +638,7 @@ function BikeCard({ bike, imgSrc, fmtPrice, onEdit, onDelete, onSaleAction, onIm
                   ${bike.imageCount > 0
                     ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
                     : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}
-                title={bike.imageCount === 0 ? 'No Image â€” Upload Image First' : 'Enable Sale'}>
+                title={bike.imageCount === 0 ? 'No Image — Upload Image First' : 'Enable Sale'}>
                 <CheckCircle size={12} /> Enable Sale
               </button>
             )}

@@ -105,7 +105,11 @@ const ManufacturersPage = () => {
 
   const handleToggle = async (item) => {
     try {
-      await api.delete(`/manufacturers/${item.id}`);
+      if (item.active) {
+        await api.delete(`/manufacturers/${item.id}`);
+      } else {
+        await api.put(`/manufacturers/${item.id}/activate`);
+      }
       toast.success(`${item.name} ${item.active ? 'deactivated' : 'activated'} successfully`);
       fetchItems();
     } catch {

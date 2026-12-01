@@ -93,4 +93,14 @@ public class ManufacturerController {
                 null,
                 "Brand deactivated (legacy endpoint – use /api/brands/{id})"));
     }
+
+    /** @deprecated Use {@code PUT /api/brands/{id}/activate} */
+    @Deprecated
+    @PutMapping("/{id}/activate")
+    @PreAuthorize("hasAuthority('ADMIN')")
+    public ResponseEntity<ApiResponse<Manufacturer>> activate(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.success(
+                manufacturerService.activate(id),
+                "Brand activated (legacy endpoint – use /api/brands/{id}/activate)"));
+    }
 }

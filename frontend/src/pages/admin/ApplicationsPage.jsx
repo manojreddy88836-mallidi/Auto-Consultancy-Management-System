@@ -251,7 +251,7 @@ const ApplicationsPage = () => {
                       {app.assignedWorkerName || <span className="text-gray-300 italic">Unassigned</span>}
                     </td>
                     <td className="px-5 py-4 text-xs text-gray-400 whitespace-nowrap">
-                      {app.submittedAt ? new Date(app.submittedAt).toLocaleDateString('en-IN') : 'â€”'}
+                      {app.submittedAt ? new Date(app.submittedAt).toLocaleDateString('en-IN') : '—'}
                     </td>
                     <td className="px-5 py-4">
                       <div className="flex items-center gap-1">
@@ -284,16 +284,16 @@ const ApplicationsPage = () => {
         {totalPages > 1 && (
           <div className="px-5 py-4 border-t border-gray-100 flex items-center justify-between">
             <p className="text-xs text-gray-500">
-              Page {page + 1} of {totalPages} Â· {totalElements} results
+              Page {page + 1} of {totalPages} · {totalElements} results
             </p>
             <div className="flex gap-2">
               <button disabled={page === 0} onClick={() => setPage(p => p - 1)}
                 className="px-3 py-1.5 text-xs rounded-lg border border-gray-200 disabled:opacity-40 hover:bg-gray-50 transition-colors font-medium">
-                â† Prev
+                ← Prev
               </button>
               <button disabled={page >= totalPages - 1} onClick={() => setPage(p => p + 1)}
                 className="px-3 py-1.5 text-xs rounded-lg border border-gray-200 disabled:opacity-40 hover:bg-gray-50 transition-colors font-medium">
-                Next â†’
+                Next →
               </button>
             </div>
           </div>
@@ -310,7 +310,7 @@ const ApplicationsPage = () => {
           <option value="">Select Worker</option>
           {(workers || []).map(w => (
             <option key={w.id} value={w.id}>
-              {w.user?.firstName} {w.user?.lastName} â€” {w.department}
+              {w.user?.firstName} {w.user?.lastName} — {w.department}
             </option>
           ))}
         </select>
@@ -362,7 +362,7 @@ const ApplicationsPage = () => {
             </p>
             <p className="text-sm text-gray-500">
               Customer: <span className="font-medium text-gray-700">{deleteModalApp?.customerName}</span>
-              {deleteModalApp?.customerPhone && <span className="text-gray-400"> Â· {deleteModalApp.customerPhone}</span>}
+              {deleteModalApp?.customerPhone && <span className="text-gray-400"> · {deleteModalApp.customerPhone}</span>}
             </p>
             {deleteModalApp?.modelName && (
               <p className="text-sm text-gray-500 mt-0.5">

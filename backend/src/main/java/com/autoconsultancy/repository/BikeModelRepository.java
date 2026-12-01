@@ -11,9 +11,11 @@ import java.util.Optional;
 @Repository
 public interface BikeModelRepository extends MongoRepository<BikeModel, Long> {
     List<BikeModel> findByManufacturerIdAndActiveTrue(Long manufacturerId);
+    List<BikeModel> findByManufacturerId(Long manufacturerId);
     Optional<BikeModel> findByManufacturerIdAndModelName(Long manufacturerId, String modelName);
     List<BikeModel> findBySaleStatusAndActiveTrueAndAvailableForSaleTrue(BikeModel.SaleStatus saleStatus);
     List<BikeModel> findByActiveTrue();
+    List<BikeModel> findByModelNameContainingIgnoreCase(String modelName);
 
     default List<Object[]> countAvailableInventoryPerModel() {
         return new ArrayList<>();

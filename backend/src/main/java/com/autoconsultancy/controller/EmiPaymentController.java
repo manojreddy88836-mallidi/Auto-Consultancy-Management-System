@@ -10,7 +10,9 @@ import com.autoconsultancy.repository.*;
 import com.autoconsultancy.service.EmiOverdueService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -18,11 +20,13 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/emi-payments")
 @RequiredArgsConstructor
+@Slf4j
 @Transactional
 public class EmiPaymentController {
 
@@ -134,8 +138,10 @@ public class EmiPaymentController {
     @PostMapping("/refresh-overdue")
     @PreAuthorize("hasAuthority('ADMIN')")
     public ResponseEntity<ApiResponse<String>> refreshAllOverdue() {
-        emiOverdueService.runDailyOverdueCheck();
-        return ResponseEntity.ok(ApiResponse.success("OK", "Overdue check triggered for all financed records"));
+        // Fire asynchronously so the HTTP response returns before Render's 30-second proxy timeout
+        CompletableFuture.runAsync(emiOverdueService::runDailyOverdueCheck);
+        return ResponseEntity.accepted()
+            .body(ApiResponse.success("STARTED", "Overdue check started in background. It will complete shortly."));
     }
 
     // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

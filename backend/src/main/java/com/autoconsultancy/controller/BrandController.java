@@ -66,4 +66,11 @@ public class BrandController {
         manufacturerService.deactivate(id);
         return ResponseEntity.ok(ApiResponse.success(null, "Brand deactivated successfully"));
     }
+
+    @PutMapping("/{id}/activate")
+    @PreAuthorize("hasAuthority('ADMIN')")
+    public ResponseEntity<ApiResponse<Manufacturer>> activate(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.success(
+            manufacturerService.activate(id), "Brand activated successfully"));
+    }
 }

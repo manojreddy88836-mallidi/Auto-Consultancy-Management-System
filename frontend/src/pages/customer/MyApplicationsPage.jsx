@@ -136,7 +136,7 @@ const MyApplicationsPage = () => {
                             <span className={`text-xs px-2 py-0.5 rounded font-medium ${
                               app.underFinance ? 'bg-orange-50 text-orange-600' : 'bg-green-50 text-green-600'
                             }`}>
-                              {app.underFinance ? 'ðŸ’³ Under Finance' : 'âœ… No Finance'}
+                              {app.underFinance ? '💳 Under Finance' : '✅ No Finance'}
                             </span>
                           )}
                         </div>

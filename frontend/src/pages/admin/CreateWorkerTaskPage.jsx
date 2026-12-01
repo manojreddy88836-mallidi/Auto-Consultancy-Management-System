@@ -143,7 +143,7 @@ const CreateWorkerTaskPage = () => {
                 <option value="">-- Select Customer --</option>
                 {(customers || []).map(c => (
                   <option key={c.id} value={c.id}>
-                    {c.firstName || c.name} {c.lastName || ''} -- {c.email || c.phone}
+                    {c.user?.firstName || c.firstName || 'Customer'} {c.user?.lastName || c.lastName || ''} -- {c.user?.email || c.user?.phone || c.email || c.phone || `ID:${c.id}`}
                   </option>
                 ))}
               </select>
