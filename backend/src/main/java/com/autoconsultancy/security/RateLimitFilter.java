@@ -79,10 +79,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        // Respect X-Forwarded-For when behind a reverse proxy
+        // Use rightmost X-Forwarded-For entry appended by trusted reverse proxy (Render),
+        // rather than leftmost entry which can be spoofed by clients to bypass rate limits.
         String xff = request.getHeader("X-Forwarded-For");
         if (xff != null && !xff.isBlank()) {
-            return xff.split(",")[0].trim();
+            String[] parts = xff.split(",");
+            String rightmost = parts[parts.length - 1].trim();
+            if (!rightmost.isEmpty()) return rightmost;
         }
         return request.getRemoteAddr();
     }

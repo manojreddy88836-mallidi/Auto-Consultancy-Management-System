@@ -11,6 +11,7 @@ import com.autoconsultancy.exception.BadRequestException;
 import com.autoconsultancy.exception.ResourceNotFoundException;
 import com.autoconsultancy.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.apache.tika.Tika;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -311,13 +312,24 @@ public class BikeModelService {
         validateImageFile(file);
 
         try {
+            String detectedMime;
+            try (java.io.InputStream is = file.getInputStream()) {
+                detectedMime = new Tika().detect(is);
+            }
+            if (detectedMime == null || !ALLOWED_MIME_TYPES.contains(detectedMime.toLowerCase())) {
+                throw new BadRequestException("Invalid image content. Allowed: JPG, JPEG, PNG, WEBP");
+            }
+
             String originalFileName = file.getOriginalFilename();
             String ext = getExtension(originalFileName);
             String fileName = UUID.randomUUID().toString() + ext;
 
-            Path uploadPath = Paths.get(uploadDir, "bike-images", String.valueOf(modelId));
+            Path baseDir = Paths.get(uploadDir).toAbsolutePath().normalize();
+            Path uploadPath = baseDir.resolve("bike-images").resolve(String.valueOf(modelId)).normalize();
+            if (!uploadPath.startsWith(baseDir)) throw new BadRequestException("Invalid upload path");
             Files.createDirectories(uploadPath);
-            Path filePath = uploadPath.resolve(fileName);
+            Path filePath = uploadPath.resolve(fileName).normalize();
+            if (!filePath.startsWith(uploadPath)) throw new BadRequestException("Invalid file path");
             file.transferTo(filePath.toFile());
 
             // If this is the first image or setPrimary requested, unset any existing primary
@@ -334,7 +346,7 @@ public class BikeModelService {
                     .originalFileName(originalFileName)
                     .filePath(filePath.toString())
                     .fileSize(file.getSize())
-                    .mimeType(file.getContentType())
+                    .mimeType(detectedMime)
                     .primary(setPrimary || isFirstImage)
                     .build();
 

@@ -20,6 +20,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
@@ -399,13 +400,27 @@ public class ApplicationService {
         return mapToSummary(applicationRepository.save(app));
     }
 
+    /** Ensure WORKER can only mutate applications actively assigned to them. */
+    private void ensureAssignedWorkerIfWorker(Application app, User user) {
+        if (user.getRole() != Role.WORKER) return;
+        boolean assigned = app.getWorkerAssignment() != null
+                && app.getWorkerAssignment().isActive()
+                && app.getWorkerAssignment().getWorker() != null
+                && app.getWorkerAssignment().getWorker().getUser() != null
+                && app.getWorkerAssignment().getWorker().getUser().getId().equals(user.getId());
+        if (!assigned) {
+            throw new AccessDeniedException("Not assigned to this application");
+        }
+    }
+
     @Transactional
     public ApplicationResponse updateBikeDetails(Long id, BikeDetailRequest request, String email) {
         Application app = applicationRepository.findById(id).orElseThrow();
         User user = userRepository.findByEmail(email).orElseThrow();
         if (user.getRole() == Role.CUSTOMER && !app.getCustomer().getUser().getId().equals(user.getId())) {
-            throw new UnauthorizedException("Unauthorized");
+            throw new AccessDeniedException("Unauthorized");
         }
+        ensureAssignedWorkerIfWorker(app, user);
 
         BikeDetail bd = app.getBikeDetail();
         if (bd == null) {
@@ -432,8 +447,9 @@ public class ApplicationService {
         Application app = applicationRepository.findById(id).orElseThrow();
         User user = userRepository.findByEmail(email).orElseThrow();
         if (user.getRole() == Role.CUSTOMER && !app.getCustomer().getUser().getId().equals(user.getId())) {
-            throw new UnauthorizedException("Unauthorized");
+            throw new AccessDeniedException("Unauthorized");
         }
+        ensureAssignedWorkerIfWorker(app, user);
 
         FinanceDetail fd = app.getFinanceDetail();
         if (fd == null) {
@@ -514,6 +530,7 @@ public class ApplicationService {
     public ApplicationResponse updateStatus(Long id, StatusUpdateRequest request, String email) {
         Application app = applicationRepository.findById(id).orElseThrow();
         User user = userRepository.findByEmail(email).orElseThrow();
+        ensureAssignedWorkerIfWorker(app, user);
         
         Application.ApplicationStatus newStatus = Application.ApplicationStatus.valueOf(request.getStatus());
         String oldStatus = app.getStatus().name();

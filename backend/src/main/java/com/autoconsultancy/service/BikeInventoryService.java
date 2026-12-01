@@ -14,6 +14,7 @@ import com.autoconsultancy.repository.BikeInventoryRepository;
 import com.autoconsultancy.repository.BikeModelRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.tika.Tika;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
@@ -28,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.MalformedURLException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,7 +54,10 @@ public class BikeInventoryService {
 
     private static final List<String> ALLOWED_TYPES = Arrays.asList(
             "image/jpeg", "image/jpg", "image/png", "image/webp");
+    private static final List<String> ALLOWED_EXTENSIONS = Arrays.asList(
+            "jpg", "jpeg", "png", "webp");
     private static final long MAX_FILE_SIZE = 10 * 1024 * 1024L; // 10 MB
+    private final Tika tika = new Tika();
 
     // ─────────────────────────────────────────────────────────────────────────
     // CRUD
@@ -263,24 +268,35 @@ public class BikeInventoryService {
         BikeInventory inv = getActive(inventoryId);
 
         // Validate
-        if (file.isEmpty()) throw new BadRequestException("File is empty.");
-        String mime = file.getContentType();
-        if (mime == null || !ALLOWED_TYPES.contains(mime.toLowerCase())) {
-            throw new BadRequestException("Invalid file type. Allowed: JPG, PNG, WEBP.");
-        }
+        if (file == null || file.isEmpty()) throw new BadRequestException("File is empty.");
         if (file.getSize() > MAX_FILE_SIZE) {
             throw new BadRequestException("File too large. Max size is 10 MB.");
         }
+        String ext = getExtension(file.getOriginalFilename());
+        if (!ALLOWED_EXTENSIONS.contains(ext)) {
+            throw new BadRequestException("Invalid file extension. Allowed: JPG, PNG, WEBP.");
+        }
 
         try {
-            // Build storage path: uploads/bike-inventory/{inventoryId}/{uuid}.ext
-            String ext = getExtension(file.getOriginalFilename());
+            // Detect actual MIME type via magic bytes (do not trust client Content-Type header)
+            String detectedMime;
+            try (InputStream is = file.getInputStream()) {
+                detectedMime = tika.detect(is);
+            }
+            if (detectedMime == null || !ALLOWED_TYPES.contains(detectedMime.toLowerCase())) {
+                throw new BadRequestException("Invalid image content. Allowed: JPG, PNG, WEBP.");
+            }
+
+            // Build storage path safely inside uploadDir
             String uuid = UUID.randomUUID().toString();
             String stored = uuid + "." + ext;
 
-            Path dir = Paths.get(uploadDir, "bike-inventory", String.valueOf(inventoryId));
+            Path baseDir = Paths.get(uploadDir).toAbsolutePath().normalize();
+            Path dir = baseDir.resolve("bike-inventory").resolve(String.valueOf(inventoryId)).normalize();
+            if (!dir.startsWith(baseDir)) throw new BadRequestException("Invalid upload path.");
             Files.createDirectories(dir);
-            Path dest = dir.resolve(stored);
+            Path dest = dir.resolve(stored).normalize();
+            if (!dest.startsWith(dir)) throw new BadRequestException("Invalid file path.");
             file.transferTo(dest.toFile());
 
             // If setPrimary, clear old primary
@@ -289,13 +305,15 @@ public class BikeInventoryService {
                         .ifPresent(img -> { img.setPrimary(false); imageRepository.save(img); });
             }
 
+            String safeOriginal = file.getOriginalFilename() != null
+                    ? Paths.get(file.getOriginalFilename()).getFileName().toString() : stored;
             BikeInventoryImage img = BikeInventoryImage.builder()
                     .bikeInventory(inv)
                     .filePath(dest.toString())
                     .fileName(stored)
-                    .originalFileName(file.getOriginalFilename())
+                    .originalFileName(safeOriginal)
                     .fileSize(file.getSize())
-                    .mimeType(mime)
+                    .mimeType(detectedMime)
                     .primary(setPrimary)
                     .build();
 

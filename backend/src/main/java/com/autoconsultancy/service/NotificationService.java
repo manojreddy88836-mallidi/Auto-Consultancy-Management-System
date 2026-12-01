@@ -10,6 +10,7 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -55,10 +56,11 @@ public class NotificationService {
 
     public void markAsRead(Long notificationId, Long userId) {
         Notification notif = notificationRepository.findById(notificationId).orElseThrow();
-        if (notif.getUser().getId().equals(userId)) {
-            notif.setRead(true);
-            notificationRepository.save(notif);
+        if (notif.getUser() == null || !notif.getUser().getId().equals(userId)) {
+            throw new AccessDeniedException("Not authorized to update this notification");
         }
+        notif.setRead(true);
+        notificationRepository.save(notif);
     }
 
     public void markAllAsRead(Long userId) {

@@ -104,7 +104,10 @@ public class AdminService {
     @Transactional
     public void updateCustomerStatus(@NonNull Long id, boolean active) {
         Customer c = getCustomer(id);
-        c.getUser().setActive(active);
+        if (c.getUser() != null) {
+            c.getUser().setActive(active);
+            userRepository.save(c.getUser());
+        }
         customerRepository.save(c);
     }
 
@@ -169,7 +172,10 @@ public class AdminService {
     public void deactivateWorker(@NonNull Long id) {
         Worker worker = getWorker(id);
         worker.setActive(false);
-        worker.getUser().setActive(false);
+        if (worker.getUser() != null) {
+            worker.getUser().setActive(false);
+            userRepository.save(worker.getUser());
+        }
         workerRepository.save(worker);
     }
 
