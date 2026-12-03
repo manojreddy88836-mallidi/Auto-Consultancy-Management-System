@@ -1,6 +1,7 @@
 package com.autoconsultancy.service;
 
 import com.autoconsultancy.exception.BadRequestException;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -10,20 +11,42 @@ import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 /**
- * Sends transactional emails via Gmail SMTP.
- * Credentials are read from environment variables — never hardcoded.
+ * Sends transactional OTP emails.
+ * <p>
+ * Transport priority (all credentials read from environment variables):
+ * <ol>
+ *   <li>{@code MAIL_WEBHOOK_URL} — HTTPS webhook (e.g., Google Apps Script) for hosts blocking SMTP</li>
+ *   <li>{@code BREVO_API_KEY} — Brevo HTTP API v3 over HTTPS (port 443)</li>
+ *   <li>{@code RESEND_API_KEY} — Resend HTTP API over HTTPS (port 443)</li>
+ *   <li>Gmail SMTP via {@link JavaMailSender} (default for local development)</li>
+ * </ol>
  * The OTP is embedded in the email body but is NEVER logged.
- *
- * Delivery runs synchronously so SMTP authentication/connection failures
- * fail fast and are reported accurately instead of returning false HTTP 200.
  */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class EmailService {
 
+    private static final String OTP_SUBJECT = "Your Admin Login Verification Code";
+    private static final String BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
+    private static final String RESEND_API_URL = "https://api.resend.com/emails";
+
     private final JavaMailSender mailSender;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(6))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build();
 
     @Value("${spring.mail.username}")
     private String senderEmail;
@@ -31,15 +54,121 @@ public class EmailService {
     @Value("${spring.mail.password:}")
     private String mailPassword;
 
+    @Value("${mail.webhook.url:}")
+    private String mailWebhookUrl;
+
+    @Value("${mail.webhook.secret:}")
+    private String mailWebhookSecret;
+
+    @Value("${brevo.api.key:}")
+    private String brevoApiKey;
+
+    @Value("${resend.api.key:}")
+    private String resendApiKey;
+
+    @Value("${resend.from:Auto Consultancy <onboarding@resend.dev>}")
+    private String resendFrom;
+
+    @Value("${brevo.api.url:" + BREVO_API_URL + "}")
+    private String brevoApiUrl = BREVO_API_URL;
+
+    @Value("${resend.api.url:" + RESEND_API_URL + "}")
+    private String resendApiUrl = RESEND_API_URL;
+
     /**
-     * Sends an OTP verification email to the admin via Gmail SMTP.
+     * Sends an OTP verification email to the admin.
      *
-     * @param toEmail  recipient address
-     * @param otp      the raw 6-digit OTP (sent in email body — never logged)
-     * @throws BadRequestException if Gmail SMTP configuration is missing or delivery fails
+     * @param toEmail recipient address
+     * @param otp     the raw 6-digit OTP (sent in email body — never logged)
+     * @throws BadRequestException if delivery configuration is missing or sending fails
      */
     public void sendOtpEmail(String toEmail, String otp) {
-        if (mailPassword == null || mailPassword.isBlank() || "CONFIGURE_ME".equals(mailPassword)) {
+        String html = buildOtpEmailHtml(otp);
+
+        if (isConfigured(mailWebhookUrl)) {
+            sendViaWebhook(toEmail, html);
+            return;
+        }
+        if (isConfigured(brevoApiKey)) {
+            sendViaBrevo(toEmail, html);
+            return;
+        }
+        if (isConfigured(resendApiKey)) {
+            sendViaResend(toEmail, html);
+            return;
+        }
+        sendViaSmtp(toEmail, html);
+    }
+
+    private void sendViaWebhook(String toEmail, String html) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("to", toEmail);
+        payload.put("subject", OTP_SUBJECT);
+        payload.put("html", html);
+        if (isConfigured(mailWebhookSecret)) {
+            payload.put("secret", mailWebhookSecret.trim());
+        }
+        postJson(mailWebhookUrl.trim(), Map.of(), payload, "Mail Webhook", toEmail, true);
+    }
+
+    private void sendViaBrevo(String toEmail, String html) {
+        Map<String, Object> payload = Map.of(
+                "sender", Map.of("name", "Auto Consultancy", "email", senderEmail),
+                "to", List.of(Map.of("email", toEmail)),
+                "subject", OTP_SUBJECT,
+                "htmlContent", html
+        );
+        postJson(brevoApiUrl, Map.of("api-key", brevoApiKey.trim()), payload, "Brevo", toEmail, false);
+    }
+
+    private void sendViaResend(String toEmail, String html) {
+        Map<String, Object> payload = Map.of(
+                "from", resendFrom,
+                "to", List.of(toEmail),
+                "subject", OTP_SUBJECT,
+                "html", html
+        );
+        postJson(resendApiUrl, Map.of("Authorization", "Bearer " + resendApiKey.trim()), payload, "Resend", toEmail, false);
+    }
+
+    private void postJson(
+            String url,
+            Map<String, String> headers,
+            Map<String, Object> payload,
+            String providerName,
+            String toEmail,
+            boolean rejectHtmlBody) {
+        try {
+            String json = objectMapper.writeValueAsString(payload);
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(12))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json));
+            headers.forEach(builder::header);
+
+            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            String body = response.body() == null ? "" : response.body();
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                log.error("{} rejected OTP email to {} with HTTP {}: {}", providerName, maskEmail(toEmail), response.statusCode(), truncate(body, 200));
+                throw new BadRequestException("Failed to send OTP email via " + providerName + " (HTTP " + response.statusCode() + ").");
+            }
+            if (rejectHtmlBody && body.stripLeading().startsWith("<")) {
+                log.error("{} returned HTML instead of JSON for {} (check script deployment permissions)", providerName, maskEmail(toEmail));
+                throw new BadRequestException("Mail Webhook returned HTML instead of JSON. Ensure Google Apps Script access is set to Anyone.");
+            }
+            log.info("OTP email accepted by {} for {}", providerName, maskEmail(toEmail));
+        } catch (BadRequestException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("{} error sending OTP to {}: {}", providerName, maskEmail(toEmail), e.getMessage());
+            throw new BadRequestException("Failed to send OTP email via " + providerName + ". Please check configuration.");
+        }
+    }
+
+    private void sendViaSmtp(String toEmail, String html) {
+        if (!isConfigured(mailPassword) || "CONFIGURE_ME".equals(mailPassword)) {
             log.error("SMTP configuration missing: MAIL_PASSWORD is not configured for OTP delivery to {}", maskEmail(toEmail));
             throw new BadRequestException("OTP email could not be sent: MAIL_PASSWORD (Gmail App Password) is not configured.");
         }
@@ -48,11 +177,10 @@ public class EmailService {
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
             helper.setFrom(senderEmail);
             helper.setTo(toEmail);
-            helper.setSubject("Your Admin Login Verification Code");
-            helper.setText(buildOtpEmailHtml(otp), true);
+            helper.setSubject(OTP_SUBJECT);
+            helper.setText(html, true);
             mailSender.send(message);
             log.info("OTP email accepted by SMTP for {}", maskEmail(toEmail));
-
         } catch (MailException e) {
             log.error("SMTP error sending OTP to {}: {}", maskEmail(toEmail), e.getMessage());
             throw new BadRequestException("Failed to send OTP email. Please check your Gmail App Password configuration.");
@@ -60,6 +188,14 @@ public class EmailService {
             log.error("Unexpected error sending OTP to {}: {}", maskEmail(toEmail), e.getMessage());
             throw new BadRequestException("Failed to send OTP email. Please try again.");
         }
+    }
+
+    private static boolean isConfigured(String val) {
+        return val != null && !val.isBlank();
+    }
+
+    private static String truncate(String s, int maxLen) {
+        return s.length() <= maxLen ? s : s.substring(0, maxLen) + "...";
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────
