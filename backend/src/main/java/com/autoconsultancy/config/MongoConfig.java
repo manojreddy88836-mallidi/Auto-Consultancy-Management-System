@@ -2,14 +2,12 @@ package com.autoconsultancy.config;
 
 import com.mongodb.ConnectionString;
 import com.mongodb.MongoClientSettings;
-import com.mongodb.connection.ConnectionPoolSettings;
-import com.mongodb.connection.ServerSettings;
-import com.mongodb.connection.SocketSettings;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.mongodb.config.EnableMongoAuditing;
-import org.springframework.data.mongodb.core.MongoClientFactoryBean;
 
 import java.util.concurrent.TimeUnit;
 
@@ -31,11 +29,14 @@ public class MongoConfig {
     private String mongoUri;
 
     @Bean
-    public MongoClientFactoryBean mongoClient() {
-        MongoClientFactoryBean factory = new MongoClientFactoryBean();
+    public MongoClient mongoClient() {
+        MongoClientSettings settings = buildSettings(mongoUri);
+        return MongoClients.create(settings);
+    }
 
-        MongoClientSettings settings = MongoClientSettings.builder()
-                .applyConnectionString(new ConnectionString(mongoUri))
+    MongoClientSettings buildSettings(String uri) {
+        return MongoClientSettings.builder()
+                .applyConnectionString(new ConnectionString(uri))
                 .applyToConnectionPoolSettings(pool -> pool
                         .maxSize(10)                       // max connections in pool
                         .minSize(2)                        // keep 2 warm connections ready
@@ -55,8 +56,5 @@ public class MongoConfig {
                         .serverSelectionTimeout(30, TimeUnit.SECONDS) // give Atlas 30s to respond on cold start
                 )
                 .build();
-
-        factory.setMongoClientSettings(settings);
-        return factory;
     }
 }
