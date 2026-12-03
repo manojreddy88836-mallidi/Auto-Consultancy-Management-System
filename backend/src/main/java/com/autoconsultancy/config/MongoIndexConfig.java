@@ -48,10 +48,14 @@ public class MongoIndexConfig {
     public void ensureIndexes() {
         try {
             log.info("[MongoIndex] Starting async index creation...");
+            createUserIndexes();
             createApplicationIndexes();
             createNotificationIndexes();
             createWorkerTaskIndexes();
+            createWorkerAssignmentIndexes();
+            createBikeModelIndexes();
             createBikeInventoryIndexes();
+            createBikeOfferIndexes();
             createCustomerIndexes();
             createBikeInventoryImageIndexes();
             createBlacklistedTokenIndexes();
@@ -185,7 +189,60 @@ public class MongoIndexConfig {
                 new Document("bikeInventory.id", 1).append("primary", -1))
                 .named("idx_bikeimages_inventoryId_primary"));
 
+        // Used by: batch primary/list image lookup via @DBRef bikeInventory.$id
+        try {
+            ops.ensureIndex(new CompoundIndexDefinition(
+                    new Document("bikeInventory.$id", 1).append("primary", -1))
+                    .named("idx_bikeimages_invDbRef_primary"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] idx_bikeimages_invDbRef_primary skipped: {}", ex.getMessage());
+        }
+
         log.debug("[MongoIndex] BikeInventoryImage indexes ensured.");
+    }
+
+    private void createUserIndexes() {
+        IndexOperations ops = mongoTemplate.indexOps("users");
+        try {
+            ops.ensureIndex(new Index().on("email", Sort.Direction.ASC).unique().named("idx_users_email_unique"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] users email index already exists, skipping: {}", ex.getMessage());
+        }
+    }
+
+    private void createBikeModelIndexes() {
+        IndexOperations ops = mongoTemplate.indexOps("bike_models");
+        ops.ensureIndex(new Index().on("active", Sort.Direction.ASC).named("idx_bikemodels_active"));
+        try {
+            ops.ensureIndex(new Index().on("manufacturer.$id", Sort.Direction.ASC).named("idx_bikemodels_manufacturerId"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] bike_models manufacturer.$id index skipped: {}", ex.getMessage());
+        }
+    }
+
+    private void createBikeOfferIndexes() {
+        IndexOperations ops = mongoTemplate.indexOps("bike_offers");
+        ops.ensureIndex(new CompoundIndexDefinition(
+                new Document("status", 1).append("createdAt", -1))
+                .named("idx_bikeoffers_status_createdAt"));
+        try {
+            ops.ensureIndex(new CompoundIndexDefinition(
+                    new Document("bikeInventory.$id", 1).append("status", 1))
+                    .named("idx_bikeoffers_invId_status"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] bike_offers inv index skipped: {}", ex.getMessage());
+        }
+    }
+
+    private void createWorkerAssignmentIndexes() {
+        IndexOperations ops = mongoTemplate.indexOps("worker_assignments");
+        try {
+            ops.ensureIndex(new CompoundIndexDefinition(
+                    new Document("worker.$id", 1).append("active", 1))
+                    .named("idx_workerassignments_worker_active"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] worker_assignments index skipped: {}", ex.getMessage());
+        }
     }
 
     private void createBlacklistedTokenIndexes() {

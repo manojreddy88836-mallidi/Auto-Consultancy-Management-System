@@ -97,8 +97,15 @@ export default function SaleBikesPage() {
   const [bikes, setBikes]           = useState([]);
   const [brands, setBrands]         = useState([]);
   const [loading, setLoading]       = useState(true);
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch]         = useState('');
   const [brandFilter, setBrandFilter] = useState('');
+
+  useEffect(() => {
+    if (searchInput === search) return;
+    const timer = setTimeout(() => setSearch(searchInput), 350);
+    return () => clearTimeout(timer);
+  }, [searchInput, search]);
 
   const fetchBikes = async () => {
     setLoading(true);
@@ -152,8 +159,8 @@ export default function SaleBikesPage() {
         <div className="relative flex-1 max-w-sm">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
+            value={searchInput}
+            onChange={e => setSearchInput(e.target.value)}
             placeholder="Search bikes by model, brand, color..."
             className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none"
           />

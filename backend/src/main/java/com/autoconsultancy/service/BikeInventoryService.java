@@ -12,6 +12,7 @@ import com.autoconsultancy.exception.ResourceNotFoundException;
 import com.autoconsultancy.repository.BikeInventoryImageRepository;
 import com.autoconsultancy.repository.BikeInventoryRepository;
 import com.autoconsultancy.repository.BikeModelRepository;
+import com.autoconsultancy.util.InventoryImageBatchLoader;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.tika.Tika;
@@ -135,7 +136,8 @@ public class BikeInventoryService {
 
         // Fast path when no filters or search are applied
         if (trimmedSearch == null && modelId == null && manufacturerId == null && (saleStatus == null || saleStatus.isBlank())) {
-            return inventoryRepository.findByActiveTrue(pageable).map(inv -> mapToResponse(inv, false));
+            Page<BikeInventory> page = inventoryRepository.findByActiveTrue(pageable);
+            return new PageImpl<>(mapListWithBatchImages(page.getContent()), pageable, page.getTotalElements());
         }
 
         List<Criteria> filters = new java.util.ArrayList<>();
@@ -173,7 +175,7 @@ public class BikeInventoryService {
         long total = mongoTemplate.count(q, BikeInventory.class);
         q.with(pageable);
         List<BikeInventory> results = mongoTemplate.find(q, BikeInventory.class);
-        return new PageImpl<>(results.stream().map(inv -> mapToResponse(inv, false)).collect(Collectors.toList()), pageable, total);
+        return new PageImpl<>(mapListWithBatchImages(results), pageable, total);
     }
 
     /** Resolve BikeModel IDs for a manufacturer — handles both @DBRef manufacturer.$id and legacy embedded docs. */
@@ -213,7 +215,7 @@ public class BikeInventoryService {
                     (inv.getColor() != null && inv.getColor().toLowerCase().contains(q))
             ).collect(Collectors.toList());
         }
-        return list.stream().map(inv -> mapToResponse(inv, false)).collect(Collectors.toList());
+        return mapListWithBatchImages(list);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -408,6 +410,23 @@ public class BikeInventoryService {
     // MAPPING HELPERS
     // ─────────────────────────────────────────────────────────────────────────
 
+    private List<BikeInventoryResponse> mapListWithBatchImages(List<BikeInventory> items) {
+        if (items == null || items.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        List<Long> ids = items.stream().map(BikeInventory::getId).collect(Collectors.toList());
+        java.util.Map<Long, List<Long>> imageIdsMap =
+                InventoryImageBatchLoader.loadImageIdsByInventoryIds(mongoTemplate, ids);
+        return items.stream()
+                .map(inv -> mapToSummaryResponse(inv, imageIdsMap.getOrDefault(inv.getId(), java.util.Collections.emptyList())))
+                .collect(Collectors.toList());
+    }
+
+    private BikeInventoryResponse mapToSummaryResponse(BikeInventory inv, List<Long> orderedImageIds) {
+        String primaryUrl = InventoryImageBatchLoader.primaryImageUrl(inv.getId(), orderedImageIds);
+        return buildInventoryDto(inv, orderedImageIds.size(), primaryUrl, null);
+    }
+
     public BikeInventoryResponse mapToResponse(BikeInventory inv, boolean includeAllImages) {
         List<BikeInventoryImage> imgs = imageRepository
                 .findByBikeInventoryIdOrderByPrimaryDescCreatedAtAsc(inv.getId());
@@ -423,6 +442,13 @@ public class BikeInventoryService {
                 ? imgs.stream().map(img -> mapImageToResponse(img, inv.getId())).collect(Collectors.toList())
                 : null;
 
+        return buildInventoryDto(inv, imgs.size(), primaryUrl, imageResponses);
+    }
+
+    private BikeInventoryResponse buildInventoryDto(BikeInventory inv,
+                                                    int imageCount,
+                                                    String primaryUrl,
+                                                    List<BikeInventoryImageResponse> imageResponses) {
         BikeModel model = inv.getBikeModel();
         return BikeInventoryResponse.builder()
                 .id(inv.getId())
@@ -442,7 +468,7 @@ public class BikeInventoryService {
                 .description(inv.getDescription())
                 .saleStatus(inv.getSaleStatus().name())
                 .active(inv.isActive())
-                .imageCount((int) imgs.size())
+                .imageCount(imageCount)
                 .primaryImageUrl(primaryUrl)
                 .images(imageResponses)
                 .createdAt(inv.getCreatedAt())

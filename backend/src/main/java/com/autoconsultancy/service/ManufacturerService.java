@@ -17,8 +17,31 @@ public class ManufacturerService {
 
     private final ManufacturerRepository manufacturerRepository;
 
+    private volatile List<Manufacturer> cachedActiveBrands;
+    private volatile long cachedActiveAtMs = 0L;
+    private static final long BRAND_CACHE_TTL_MS = 60_000L;
+
     public List<Manufacturer> getAllActive() {
-        return manufacturerRepository.findByActiveTrue();
+        List<Manufacturer> snap = cachedActiveBrands;
+        long now = System.currentTimeMillis();
+        if (snap != null && (now - cachedActiveAtMs) < BRAND_CACHE_TTL_MS) {
+            return snap;
+        }
+        synchronized (this) {
+            now = System.currentTimeMillis();
+            if (cachedActiveBrands != null && (now - cachedActiveAtMs) < BRAND_CACHE_TTL_MS) {
+                return cachedActiveBrands;
+            }
+            List<Manufacturer> fresh = List.copyOf(manufacturerRepository.findByActiveTrue());
+            cachedActiveBrands = fresh;
+            cachedActiveAtMs = now;
+            return fresh;
+        }
+    }
+
+    private void evictBrandCache() {
+        cachedActiveBrands = null;
+        cachedActiveAtMs = 0L;
     }
 
     public Page<Manufacturer> getAll(Pageable pageable) {
@@ -37,7 +60,9 @@ public class ManufacturerService {
                 .country(request.getCountry())
                 .active(request.isActive())
                 .build();
-        return manufacturerRepository.save(manufacturer);
+        Manufacturer saved = manufacturerRepository.save(manufacturer);
+        evictBrandCache();
+        return saved;
     }
 
     public Manufacturer update(Long id, ManufacturerRequest request) {
@@ -49,7 +74,9 @@ public class ManufacturerService {
         manufacturer.setCountry(request.getCountry());
         manufacturer.setActive(request.isActive());
         
-        return manufacturerRepository.save(manufacturer);
+        Manufacturer saved = manufacturerRepository.save(manufacturer);
+        evictBrandCache();
+        return saved;
     }
 
     public void deactivate(Long id) {
@@ -57,12 +84,15 @@ public class ManufacturerService {
                 .orElseThrow(() -> new ResourceNotFoundException("Brand not found"));
         manufacturer.setActive(false);
         manufacturerRepository.save(manufacturer);
+        evictBrandCache();
     }
 
     public Manufacturer activate(Long id) {
         Manufacturer manufacturer = manufacturerRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Brand not found"));
         manufacturer.setActive(true);
-        return manufacturerRepository.save(manufacturer);
+        Manufacturer saved = manufacturerRepository.save(manufacturer);
+        evictBrandCache();
+        return saved;
     }
 }

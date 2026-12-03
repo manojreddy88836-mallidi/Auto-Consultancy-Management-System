@@ -18,6 +18,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -39,9 +40,68 @@ public class BikeModelService {
     private final BikeVariantRepository bikeVariantRepository;
     private final ManufacturingYearRepository manufacturingYearRepository;
     private final BikeImageRepository bikeImageRepository;
+    private final MongoTemplate mongoTemplate;
 
     @Value("${file.upload-dir:./uploads}")
     private String uploadDir;
+
+    private static final long CATALOG_CACHE_TTL_MS = 60_000L;
+
+    private static final class CatalogCache {
+        final List<BikeModelResponse> allModels;
+        final List<BikeModelResponse> activeModels;
+        final long loadedAtMs;
+
+        CatalogCache(List<BikeModelResponse> allModels, List<BikeModelResponse> activeModels, long loadedAtMs) {
+            this.allModels = allModels;
+            this.activeModels = activeModels;
+            this.loadedAtMs = loadedAtMs;
+        }
+    }
+
+    private volatile CatalogCache catalogCache;
+
+    private void evictCatalogCache() {
+        catalogCache = null;
+    }
+
+    private CatalogCache getCatalogCache() {
+        CatalogCache snap = catalogCache;
+        long now = System.currentTimeMillis();
+        if (snap != null && (now - snap.loadedAtMs) < CATALOG_CACHE_TTL_MS) {
+            return snap;
+        }
+        synchronized (this) {
+            now = System.currentTimeMillis();
+            if (catalogCache != null && (now - catalogCache.loadedAtMs) < CATALOG_CACHE_TTL_MS) {
+                return catalogCache;
+            }
+            List<BikeModel> rawAll = bikeModelRepository.findAll();
+            List<BikeModelResponse> allDtos = new ArrayList<>(rawAll.size());
+            List<BikeModelResponse> activeDtos = new ArrayList<>(rawAll.size());
+            for (BikeModel model : rawAll) {
+                BikeModelResponse base = mapToResponse(model, 0L);
+                allDtos.add(base);
+                if (model.isActive()) {
+                    activeDtos.add(base);
+                }
+            }
+            CatalogCache built = new CatalogCache(
+                    Collections.unmodifiableList(allDtos),
+                    Collections.unmodifiableList(activeDtos),
+                    now
+            );
+            catalogCache = built;
+            return built;
+        }
+    }
+
+    private BikeModelResponse withInventoryCount(BikeModelResponse base, long invCount) {
+        return base.toBuilder()
+                .availableInventoryCount(invCount)
+                .active(invCount > 0)
+                .build();
+    }
 
     // ── Allowed image types ──────────────────────────────────────────────
     private static final Set<String> ALLOWED_MIME_TYPES =
@@ -57,15 +117,24 @@ public class BikeModelService {
 
     // ── Inventory-count helper ───────────────────────────────────────────
     /**
-     * Build a modelId -> availableCount map from a single GROUP BY query.
-     * Used by bulk list methods to avoid N+1.
+     * Build a modelId -> availableCount map from a single MongoDB $group aggregation.
+     * Avoids N+1 per-model count queries and keeps availableInventoryCount live.
      */
     private Map<Long, Long> buildInventoryCountMap() {
         Map<Long, Long> map = new HashMap<>();
-        for (Object[] row : bikeModelRepository.countAvailableInventoryPerModel()) {
-            Long modelId = ((Number) row[0]).longValue();
-            Long count   = ((Number) row[1]).longValue();
-            map.put(modelId, count);
+        List<org.bson.Document> pipeline = Arrays.asList(
+                new org.bson.Document("$match",
+                        new org.bson.Document("active", true).append("saleStatus", "AVAILABLE")),
+                new org.bson.Document("$group",
+                        new org.bson.Document("_id", "$bikeModel.$id")
+                                .append("count", new org.bson.Document("$sum", 1L)))
+        );
+        for (org.bson.Document doc : mongoTemplate.getCollection("bike_inventory").aggregate(pipeline)) {
+            Object idObj = doc.get("_id");
+            Object cntObj = doc.get("count");
+            if (idObj instanceof Number idNum && cntObj instanceof Number cntNum) {
+                map.put(idNum.longValue(), cntNum.longValue());
+            }
         }
         return map;
     }
@@ -151,20 +220,21 @@ public class BikeModelService {
     // ── Public: models by manufacturer ──────────────────────────────────
     @Transactional(readOnly = true)
     public List<BikeModelResponse> getByManufacturerId(Long manufacturerId) {
-        List<BikeModel> models = bikeModelRepository.findByManufacturerIdAndActiveTrue(manufacturerId);
+        CatalogCache cache = getCatalogCache();
         Map<Long, Long> countMap = buildInventoryCountMap();
-        return models.stream()
-                .map(m -> mapToResponse(m, countMap.getOrDefault(m.getId(), 0L)))
+        return cache.activeModels.stream()
+                .filter(m -> manufacturerId != null && manufacturerId.equals(m.getManufacturerId()))
+                .map(m -> withInventoryCount(m, countMap.getOrDefault(m.getId(), 0L)))
                 .collect(Collectors.toList());
     }
 
     // ── Public: all active bike models ──────────────────────────────────
     @Transactional(readOnly = true)
     public List<BikeModelResponse> getAllActive() {
-        List<BikeModel> models = bikeModelRepository.findByActiveTrue();
+        CatalogCache cache = getCatalogCache();
         Map<Long, Long> countMap = buildInventoryCountMap();
-        return models.stream()
-                .map(m -> mapToResponse(m, countMap.getOrDefault(m.getId(), 0L)))
+        return cache.activeModels.stream()
+                .map(m -> withInventoryCount(m, countMap.getOrDefault(m.getId(), 0L)))
                 .collect(Collectors.toList());
     }
 
@@ -197,7 +267,13 @@ public class BikeModelService {
     public BikeModelResponse getPublicDetail(Long id) {
         BikeModel model = bikeModelRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Bike not found"));
-        return mapToResponse(model);
+        long invCount = mongoTemplate.count(
+                org.springframework.data.mongodb.core.query.Query.query(
+                        org.springframework.data.mongodb.core.query.Criteria.where("active").is(true)
+                                .and("saleStatus").is("AVAILABLE")
+                                .and("bikeModel.$id").is(id)),
+                "bike_inventory");
+        return mapToResponse(model, invCount);
     }
 
     // ── Admin: variants ─────────────────────────────────────────────────
@@ -220,12 +296,29 @@ public class BikeModelService {
                 .collect(Collectors.toList());
     }
 
-    // ── Admin: all models (paginated) ───────────────────────────────────
+    // ── Admin: all models (paginated + filtered from cache) ─────────────
     @Transactional(readOnly = true)
     public Page<BikeModelResponse> getAll(Long manufacturerId, String search, Pageable pageable) {
-        Page<BikeModel> models = bikeModelRepository.findAll(pageable);
+        CatalogCache cache = getCatalogCache();
+        String q = (search != null && !search.isBlank()) ? search.trim().toLowerCase() : null;
+
+        List<BikeModelResponse> filtered = cache.allModels.stream()
+                .filter(m -> manufacturerId == null || manufacturerId.equals(m.getManufacturerId()))
+                .filter(m -> q == null
+                        || (m.getModelName() != null && m.getModelName().toLowerCase().contains(q))
+                        || (m.getManufacturerName() != null && m.getManufacturerName().toLowerCase().contains(q))
+                        || (m.getCategory() != null && m.getCategory().toLowerCase().contains(q)))
+                .collect(Collectors.toList());
+
+        long total = filtered.size();
+        int start = (int) Math.min(pageable.getOffset(), total);
+        int end = (int) Math.min((long) start + pageable.getPageSize(), total);
         Map<Long, Long> countMap = buildInventoryCountMap();
-        return models.map(m -> mapToResponse(m, countMap.getOrDefault(m.getId(), 0L)));
+        List<BikeModelResponse> pageContent = filtered.subList(start, end).stream()
+                .map(m -> withInventoryCount(m, countMap.getOrDefault(m.getId(), 0L)))
+                .collect(Collectors.toList());
+
+        return new PageImpl<>(pageContent, pageable, total);
     }
 
     // ── Admin: create ───────────────────────────────────────────────────
@@ -247,7 +340,9 @@ public class BikeModelService {
                 .price(request.getPrice())
                 .build();
 
-        return mapToResponse(bikeModelRepository.save(model));
+        BikeModelResponse saved = mapToResponse(bikeModelRepository.save(model));
+        evictCatalogCache();
+        return saved;
     }
 
     // ── Admin: update ───────────────────────────────────────────────────
@@ -274,7 +369,9 @@ public class BikeModelService {
             model.setSaleStatus(resolveSaleStatus(request.getSaleStatus(), avail != null ? avail : false));
         }
 
-        return mapToResponse(bikeModelRepository.save(model));
+        BikeModelResponse saved = mapToResponse(bikeModelRepository.save(model));
+        evictCatalogCache();
+        return saved;
     }
 
     // ── Admin: update sale status ────────────────────────────────────────
@@ -291,7 +388,9 @@ public class BikeModelService {
             throw new BadRequestException("Invalid sale status: " + statusStr);
         }
 
-        return mapToResponse(bikeModelRepository.save(model));
+        BikeModelResponse saved = mapToResponse(bikeModelRepository.save(model));
+        evictCatalogCache();
+        return saved;
     }
 
     // ── Admin: deactivate ────────────────────────────────────────────────
@@ -301,6 +400,7 @@ public class BikeModelService {
                 .orElseThrow(() -> new ResourceNotFoundException("Bike Model not found"));
         model.setActive(false);
         bikeModelRepository.save(model);
+        evictCatalogCache();
     }
 
     // ── Image: upload ────────────────────────────────────────────────────
@@ -350,7 +450,9 @@ public class BikeModelService {
                     .primary(setPrimary || isFirstImage)
                     .build();
 
-            return mapImage(bikeImageRepository.save(img));
+            BikeImageResponse saved = mapImage(bikeImageRepository.save(img));
+            evictCatalogCache();
+            return saved;
         } catch (IOException e) {
             throw new BadRequestException("Failed to store image: " + e.getMessage());
         }
@@ -386,7 +488,9 @@ public class BikeModelService {
                 .ifPresent(p -> { p.setPrimary(false); bikeImageRepository.save(p); });
 
         img.setPrimary(true);
-        return mapImage(bikeImageRepository.save(img));
+        BikeImageResponse saved = mapImage(bikeImageRepository.save(img));
+        evictCatalogCache();
+        return saved;
     }
 
     // ── Image: delete ────────────────────────────────────────────────────
@@ -411,6 +515,7 @@ public class BikeModelService {
                         bikeImageRepository.save(next);
                     });
         }
+        evictCatalogCache();
     }
 
     // ── Variant helpers ──────────────────────────────────────────────────
@@ -427,6 +532,7 @@ public class BikeModelService {
                 .build();
 
         variant = bikeVariantRepository.save(variant);
+        evictCatalogCache();
         return BikeVariantResponse.builder()
                 .id(variant.getId())
                 .variantName(variant.getVariantName())
@@ -443,6 +549,7 @@ public class BikeModelService {
         variant.setEngineCC(request.getEngineCC());
         if (request.getActive() != null) variant.setActive(request.getActive());
         variant = bikeVariantRepository.save(variant);
+        evictCatalogCache();
         return BikeVariantResponse.builder()
                 .id(variant.getId())
                 .variantName(variant.getVariantName())
@@ -454,6 +561,7 @@ public class BikeModelService {
     @Transactional
     public void deleteVariant(Long variantId) {
         bikeVariantRepository.deleteById(variantId);
+        evictCatalogCache();
     }
 
     @Transactional
@@ -466,11 +574,13 @@ public class BikeModelService {
                 .active(request.getActive() != null ? request.getActive() : true)
                 .build();
         manufacturingYearRepository.save(year);
+        evictCatalogCache();
     }
 
     @Transactional
     public void deleteYear(Long yearId) {
         manufacturingYearRepository.deleteById(yearId);
+        evictCatalogCache();
     }
 
     // ── Private helpers ──────────────────────────────────────────────────

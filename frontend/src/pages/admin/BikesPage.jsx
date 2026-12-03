@@ -37,6 +37,7 @@ export default function BikesPage() {
   const [loading, setLoading]               = useState(false);
 
   // Filters
+  const [searchInput, setSearchInput]       = useState('');
   const [search, setSearch]                 = useState('');
   const [brandFilter, setBrandFilter]       = useState('');
   const [saleFilter, setSaleFilter]         = useState('');
@@ -65,6 +66,23 @@ export default function BikesPage() {
   const [lightbox, setLightbox]             = useState({ open: false, idx: 0 });
 
   // â”€â”€â”€ Data fetching â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Fetch brands once on mount (instead of re-fetching on every search/filter/page change)
+  useEffect(() => {
+    getAllBrands()
+      .then(res => setBrands(res.data?.data || []))
+      .catch(() => {});
+  }, []);
+
+  // Debounce search input (350ms) so typing does not fire an API call per keystroke
+  useEffect(() => {
+    if (searchInput === search) return;
+    const timer = setTimeout(() => {
+      setSearch(searchInput);
+      setPage(0);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchInput, search]);
+
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
@@ -73,23 +91,15 @@ export default function BikesPage() {
       if (brandFilter) params.manufacturerId = brandFilter;
       if (saleFilter) params.saleStatus = saleFilter;
 
-      const [invRes, brandRes] = await Promise.allSettled([
-        getBikeInventory(params),
-        getAllBrands()
-      ]);
-
-      if (invRes.status === 'fulfilled') {
-        const d = invRes.value.data.data;
-        setBikes(d.content || []);
-        setTotalCount(d.totalElements || 0);
-        setTotalPages(d.totalPages || 0);
-      } else {
-        const status = invRes.reason?.response?.status;
-        if (status === 403) toast.error('Access denied. Please log in as Admin or Worker.');
-        else toast.error('Failed to load bike inventory.');
-      }
-      if (brandRes.status === 'fulfilled') setBrands(brandRes.value.data.data || []);
+      const invRes = await getBikeInventory(params);
+      const d = invRes.data.data;
+      setBikes(d.content || []);
+      setTotalCount(d.totalElements || 0);
+      setTotalPages(d.totalPages || 0);
     } catch (e) {
+      const status = e?.response?.status;
+      if (status === 403) toast.error('Access denied. Please log in as Admin or Worker.');
+      else toast.error('Failed to load bike inventory.');
       console.error('Failed to fetch bike inventory', e);
     } finally {
       setLoading(false);
@@ -98,15 +108,13 @@ export default function BikesPage() {
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
-  // Fetch models when brand changes in modal
+  // Fetch models when modal opens (only if not yet loaded)
   useEffect(() => {
-    if (!modalOpen) return;
-    if (!form.bikeModelId && !brandFilter) {
-      getBikeModelsAdmin({ size: 1000 })
-        .then(r => setModels(r.data.data?.content || []))
-        .catch(() => {});
-    }
-  }, [modalOpen]);
+    if (!modalOpen || models.length > 0) return;
+    getBikeModelsAdmin({ size: 1000 })
+      .then(r => setModels(r.data.data?.content || []))
+      .catch(() => {});
+  }, [modalOpen, models.length]);
 
   const fetchModelsForBrand = async (brandId) => {
     try {
@@ -120,7 +128,7 @@ export default function BikesPage() {
     setEditBike(null);
     setForm({ bikeModelId: '', bikeCode: '', registrationNumber: '', price: '',
               year: '', color: '', kmDriven: '', fuelType: 'Petrol', conditionType: 'Good', description: '' });
-    fetchModelsForBrand('');
+    if (models.length === 0) fetchModelsForBrand('');
     setModalOpen(true);
   };
 
@@ -294,7 +302,7 @@ export default function BikesPage() {
       <div className="flex flex-wrap gap-3 bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={search} onChange={e => { setSearch(e.target.value); setPage(0); }}
+          <input value={searchInput} onChange={e => setSearchInput(e.target.value)}
             placeholder="Search by model, bike code..."
             className="pl-8 pr-3 py-2 border border-gray-200 rounded-lg text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-300" />
         </div>

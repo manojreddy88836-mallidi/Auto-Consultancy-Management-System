@@ -13,6 +13,7 @@ import com.autoconsultancy.exception.UnauthorizedException;
 import com.autoconsultancy.repository.*;
 import com.autoconsultancy.entity.BikeInventory;
 import com.autoconsultancy.util.EmiCalculator;
+import com.autoconsultancy.util.InventoryImageBatchLoader;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -70,12 +71,50 @@ public class ApplicationService {
                 .orElse(null);
     }
 
+    private List<ApplicationResponse> mapSummariesWithBatchImages(List<Application> apps) {
+        if (apps == null || apps.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Long> invIds = apps.stream()
+                .map(a -> a.getBikeDetail() != null ? a.getBikeDetail().getBikeInventory() : null)
+                .filter(java.util.Objects::nonNull)
+                .map(BikeInventory::getId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        java.util.Map<Long, List<Long>> imgMap =
+                InventoryImageBatchLoader.loadImageIdsByInventoryIds(mongoTemplate, invIds);
+        return apps.stream()
+                .map(a -> {
+                    BikeInventory inv = a.getBikeDetail() != null ? a.getBikeDetail().getBikeInventory() : null;
+                    String preloadedUrl = inv != null
+                            ? InventoryImageBatchLoader.primaryImageUrl(inv.getId(), imgMap.get(inv.getId()))
+                            : null;
+                    boolean hasPreloadedInvImg = inv != null && preloadedUrl != null;
+                    return mapToSummary(a, hasPreloadedInvImg, preloadedUrl);
+                })
+                .collect(Collectors.toList());
+    }
+
     private ApplicationResponse mapToSummary(Application app) {
+        return mapToSummary(app, false, null);
+    }
+
+    private ApplicationResponse mapToSummary(Application app, boolean usePreloadedInventoryImage, String preloadedInventoryImageUrl) {
         BikeModel bikeModel = app.getBikeDetail() != null ? app.getBikeDetail().getBikeModel() : null;
         BikeInventory inventory = app.getBikeDetail() != null ? app.getBikeDetail().getBikeInventory() : null;
 
-        // Prefer BikeInventory image over BikeModel image
-        String imageUrl = inventory != null ? buildInventoryImageUrl(inventory) : buildBikeImageUrl(bikeModel);
+        // Prefer BikeInventory image over BikeModel image (batch-preloaded in list endpoints)
+        String imageUrl;
+        if (inventory != null) {
+            imageUrl = usePreloadedInventoryImage ? preloadedInventoryImageUrl
+                    : (preloadedInventoryImageUrl != null ? preloadedInventoryImageUrl
+                    : InventoryImageBatchLoader.primaryImageUrl(inventory.getId(),
+                            InventoryImageBatchLoader.loadImageIdsByInventoryIds(mongoTemplate, List.of(inventory.getId()))
+                                    .get(inventory.getId())));
+        } else {
+            imageUrl = buildBikeImageUrl(bikeModel);
+        }
         String saleStatus = inventory != null ? inventory.getSaleStatus().name()
                 : (bikeModel != null && bikeModel.getSaleStatus() != null ? bikeModel.getSaleStatus().name() : null);
 
@@ -207,8 +246,7 @@ public class ApplicationService {
     @Transactional(readOnly = true)
     public List<ApplicationResponse> getMyApplications(String email) {
         User user = userRepository.findByEmail(email).orElseThrow();
-        return applicationRepository.findByCustomerId(user.getId()).stream()
-                .map(this::mapToSummary).collect(Collectors.toList());
+        return mapSummariesWithBatchImages(applicationRepository.findByCustomerId(user.getId()));
     }
 
     @Transactional(readOnly = true)
@@ -640,7 +678,7 @@ public class ApplicationService {
             Page<Application> page = (statusEnum != null)
                     ? applicationRepository.findByStatus(statusEnum, pageable)
                     : applicationRepository.findAllBy(pageable);
-            return page.map(this::mapToSummary);
+            return new PageImpl<>(mapSummariesWithBatchImages(page.getContent()), pageable, page.getTotalElements());
         }
 
         // With search — use raw BSON query to bypass Spring Data's @DBRef path validator
@@ -684,8 +722,7 @@ public class ApplicationService {
 
         List<Application> results = mongoTemplate.find(dataQuery, Application.class, COLLECTION);
 
-        List<ApplicationResponse> content = results.stream().map(this::mapToSummary).collect(Collectors.toList());
-        return new PageImpl<>(content, pageable, total);
+        return new PageImpl<>(mapSummariesWithBatchImages(results), pageable, total);
     }
     
     @Transactional(readOnly = true)
@@ -702,7 +739,7 @@ public class ApplicationService {
         if (appIds.isEmpty()) return Collections.emptyList();
         List<Application> apps = new java.util.ArrayList<>();
         applicationRepository.findAllById(appIds).forEach(apps::add);
-        return apps.stream().map(this::mapToSummary).collect(Collectors.toList());
+        return mapSummariesWithBatchImages(apps);
     }
 
     /**
