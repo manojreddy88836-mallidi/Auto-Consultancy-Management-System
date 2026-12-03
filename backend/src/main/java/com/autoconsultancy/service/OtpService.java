@@ -95,10 +95,14 @@ public class OtpService {
 
         otpRepository.save(record);
 
-        // Send email asynchronously — the HTTP response returns immediately.
-        // If SMTP fails, the saved record will auto-expire via TTL.
-        // Errors are logged server-side; the admin can use Resend OTP if needed.
-        emailService.sendOtpEmail(adminEmail, rawOtp);
+        // Send email synchronously so SMTP errors fail fast instead of reporting false success.
+        // Clean up the saved OTP record if SMTP delivery fails so the admin is not blocked by cooldown.
+        try {
+            emailService.sendOtpEmail(adminEmail, rawOtp);
+        } catch (RuntimeException ex) {
+            otpRepository.delete(record);
+            throw ex;
+        }
         // rawOtp goes out of scope — no longer in memory after return
 
         log.info("OTP generated and sent for admin: {}", EmailService.maskEmail(adminEmail));

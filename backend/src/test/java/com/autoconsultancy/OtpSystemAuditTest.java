@@ -53,7 +53,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "admin.emails=otp_audit_admin@example.com",
         "SEED_ADMIN_PASSWORD=OtpAuditPassword@123",
         "JWT_SECRET=OtpAuditJwtSecretKeyForTestingWithSufficient64BytesLength1234567890!",
-        "spring.mail.username=sender_audit@gmail.com"
+        "spring.mail.username=sender_audit@gmail.com",
+        "spring.mail.password=test-mocked-app-password"
 })
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class OtpSystemAuditTest {
@@ -420,5 +421,25 @@ class OtpSystemAuditTest {
                         .content("{\"email\":\"bad@example.com\",\"password\":\"bad\"}"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "60"));
+    }
+
+    @Test
+    @Order(9)
+    void testSmtpFailureDoesNotReturnSuccessOrOrphanOtp() throws Exception {
+        reset(mailSender);
+        when(mailSender.createMimeMessage()).thenAnswer(inv -> new MimeMessage((Session) null));
+        doThrow(new org.springframework.mail.MailSendException("535-5.7.8 Username and Password not accepted"))
+                .when(mailSender).send(any(MimeMessage.class));
+
+        String body = mapper.writeValueAsString(Map.of("email", TEST_ADMIN_EMAIL, "password", TEST_ADMIN_PASS));
+        mockMvc.perform(post("/api/auth/admin/login")
+                        .header("X-Forwarded-For", "10.40.1.1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Failed to send OTP email")));
+
+        assertTrue(otpRepository.findFirstByAdminEmailOrderByGeneratedAtDesc(TEST_ADMIN_EMAIL).isEmpty(),
+                "Failed SMTP send must clean up OTP record instead of leaving unusable challenge or cooldown");
     }
 }

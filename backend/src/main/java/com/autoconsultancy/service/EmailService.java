@@ -1,24 +1,22 @@
 package com.autoconsultancy.service;
 
+import com.autoconsultancy.exception.BadRequestException;
+import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-
-import com.autoconsultancy.exception.BadRequestException;
-import jakarta.mail.internet.MimeMessage;
 
 /**
  * Sends transactional emails via Gmail SMTP.
  * Credentials are read from environment variables — never hardcoded.
  * The OTP is embedded in the email body but is NEVER logged.
  *
- * sendOtpEmail is @Async so the HTTP login thread is not blocked
- * waiting for SMTP negotiation (saves ~1-3 seconds per login).
+ * Delivery runs synchronously so SMTP authentication/connection failures
+ * fail fast and are reported accurately instead of returning false HTTP 200.
  */
 @Service
 @RequiredArgsConstructor
@@ -30,16 +28,21 @@ public class EmailService {
     @Value("${spring.mail.username}")
     private String senderEmail;
 
+    @Value("${spring.mail.password:}")
+    private String mailPassword;
+
     /**
-     * Sends an OTP verification email to the admin asynchronously.
-     * The HTTP request returns immediately after the OTP is saved;
-     * the email is delivered in the background email thread pool.
+     * Sends an OTP verification email to the admin via Gmail SMTP.
      *
      * @param toEmail  recipient address
      * @param otp      the raw 6-digit OTP (sent in email body — never logged)
+     * @throws BadRequestException if Gmail SMTP configuration is missing or delivery fails
      */
-    @Async("emailTaskExecutor")
     public void sendOtpEmail(String toEmail, String otp) {
+        if (mailPassword == null || mailPassword.isBlank() || "CONFIGURE_ME".equals(mailPassword)) {
+            log.error("SMTP configuration missing: MAIL_PASSWORD is not configured for OTP delivery to {}", maskEmail(toEmail));
+            throw new BadRequestException("OTP email could not be sent: MAIL_PASSWORD (Gmail App Password) is not configured.");
+        }
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
@@ -48,12 +51,14 @@ public class EmailService {
             helper.setSubject("Your Admin Login Verification Code");
             helper.setText(buildOtpEmailHtml(otp), true);
             mailSender.send(message);
-            log.info("OTP email dispatched to {}", maskEmail(toEmail));
+            log.info("OTP email accepted by SMTP for {}", maskEmail(toEmail));
 
         } catch (MailException e) {
             log.error("SMTP error sending OTP to {}: {}", maskEmail(toEmail), e.getMessage());
+            throw new BadRequestException("Failed to send OTP email. Please check your Gmail App Password configuration.");
         } catch (Exception e) {
             log.error("Unexpected error sending OTP to {}: {}", maskEmail(toEmail), e.getMessage());
+            throw new BadRequestException("Failed to send OTP email. Please try again.");
         }
     }
 
