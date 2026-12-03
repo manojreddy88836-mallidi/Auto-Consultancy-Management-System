@@ -8,6 +8,9 @@ import com.autoconsultancy.repository.AdminOtpRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -38,6 +41,7 @@ public class OtpService {
     private final AdminOtpRepository otpRepository;
     private final EmailService emailService;
     private final PasswordEncoder passwordEncoder;
+    private final MongoTemplate mongoTemplate;
 
     @Value("${admin.otp.expiry-minutes:5}")
     private int expiryMinutes;
@@ -60,8 +64,8 @@ public class OtpService {
         // Resend cooldown: check if an OTP was generated recently
         otpRepository.findFirstByAdminEmailOrderByGeneratedAtDesc(adminEmail).ifPresent(existing -> {
             if (!isCooldownExpired(existing)) {
-                long waitSeconds = resendCooldownSeconds -
-                        ChronoUnit.SECONDS.between(existing.getGeneratedAt(), Instant.now());
+                long waitSeconds = Math.max(1L, resendCooldownSeconds -
+                        ChronoUnit.SECONDS.between(existing.getGeneratedAt(), Instant.now()));
                 throw new BadRequestException(
                         "Please wait " + waitSeconds + " seconds before requesting a new OTP.");
             }
@@ -158,13 +162,19 @@ public class OtpService {
                     "Incorrect verification code. " + remaining + " attempt(s) remaining.");
         }
 
-        // ✅ OTP valid — delete immediately (one-time use)
-        otpRepository.delete(record);
+        // ✅ OTP valid — atomically consume (prevents parallel replay race condition)
+        AdminOtp consumed = mongoTemplate.findAndRemove(
+                Query.query(Criteria.where("_id").is(record.getId()).and("locked").is(false)),
+                AdminOtp.class
+        );
+        if (consumed == null) {
+            throw new UnauthorizedException("Invalid or expired OTP session.");
+        }
         log.info("Admin OTP verified successfully for: {}", EmailService.maskEmail(adminEmail));
     }
 
     /**
-     * Re-sends a fresh OTP. Respects the resend cooldown.
+     * Re-sends a fresh OTP. Respects the resend cooldown and blocks locked sessions.
      * The previous OTP is invalidated and a new one is generated.
      */
     public OtpChallengeResponse resendOtp(String otpToken, String adminEmail) {
@@ -175,9 +185,14 @@ public class OtpService {
             throw new UnauthorizedException("Invalid OTP session.");
         }
 
+        if (existing.isLocked()) {
+            throw new UnauthorizedException(
+                    "Too many incorrect attempts. Please restart the login process.");
+        }
+
         if (!isCooldownExpired(existing)) {
-            long waitSeconds = resendCooldownSeconds -
-                    ChronoUnit.SECONDS.between(existing.getGeneratedAt(), Instant.now());
+            long waitSeconds = Math.max(1L, resendCooldownSeconds -
+                    ChronoUnit.SECONDS.between(existing.getGeneratedAt(), Instant.now()));
             throw new BadRequestException(
                     "Please wait " + waitSeconds + " more seconds before resending the code.");
         }

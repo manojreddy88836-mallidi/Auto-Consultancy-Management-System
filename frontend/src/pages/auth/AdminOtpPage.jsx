@@ -96,6 +96,7 @@ const AdminOtpPage = () => {
 
   // ── Verify OTP ────────────────────────────────────────────────────────────
   const handleVerify = useCallback(async (otpString) => {
+    if (loading) return;
     const code = otpString || otp.join('');
     if (code.length !== 6) {
       setError('Please enter all 6 digits of your verification code.');
@@ -121,7 +122,7 @@ const AdminOtpPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [otp, otpToken, adminCompleteLogin, navigate]);
+  }, [loading, otp, otpToken, adminCompleteLogin, navigate]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -130,7 +131,7 @@ const AdminOtpPage = () => {
 
   // ── Resend OTP ────────────────────────────────────────────────────────────
   const handleResend = async () => {
-    if (!canResend) return;
+    if (!canResend || resending) return;
     setResending(true);
     setError('');
     try {
@@ -147,6 +148,9 @@ const AdminOtpPage = () => {
       const msg = err?.response?.data?.message || 'Failed to resend OTP. Please try again.';
       setError(msg);
       toast.error(msg);
+      if (msg.includes('log in again') || msg.includes('restart')) {
+        setTimeout(() => navigate('/login', { replace: true }), 2500);
+      }
     } finally {
       setResending(false);
     }

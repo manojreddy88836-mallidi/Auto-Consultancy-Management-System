@@ -33,14 +33,17 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const status = error.response?.status;
-    if (status === 401) {
+    const reqUrl = error.config?.url || '';
+    const isAuthFlowRequest = reqUrl.includes('/auth/');
+    const path = window.location.pathname;
+    if (status === 401 && !isAuthFlowRequest) {
       // Token expired or revoked — clear local state and force re-login
       sessionStorage.removeItem(STORAGE_TOKEN_KEY);
       localStorage.removeItem('ac_user');
       // Clean up any legacy keys
       localStorage.removeItem('token');
       localStorage.removeItem('user');
-      if (window.location.pathname !== '/login') {
+      if (path !== '/login' && path !== '/admin-otp' && path !== '/register') {
         window.location.href = '/login';
       }
     }

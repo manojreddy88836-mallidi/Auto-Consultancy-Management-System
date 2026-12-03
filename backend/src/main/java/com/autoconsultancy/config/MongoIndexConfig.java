@@ -59,6 +59,7 @@ public class MongoIndexConfig {
             createCustomerIndexes();
             createBikeInventoryImageIndexes();
             createBlacklistedTokenIndexes();
+            createAdminOtpIndexes();
             log.info("[MongoIndex] All MongoDB indexes ensured successfully.");
         } catch (Exception e) {
             log.warn("[MongoIndex] Failed to ensure MongoDB indexes (non-fatal): {}", e.getMessage());
@@ -259,5 +260,28 @@ public class MongoIndexConfig {
         }
 
         log.debug("[MongoIndex] BlacklistedToken TTL index ensured.");
+    }
+
+    private void createAdminOtpIndexes() {
+        IndexOperations ops = mongoTemplate.indexOps("admin_otps");
+        try {
+            ops.ensureIndex(new Index().on("otpToken", Sort.Direction.ASC).unique().named("idx_admin_otps_otpToken"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] admin_otps otpToken index skipped: {}", ex.getMessage());
+        }
+        try {
+            ops.ensureIndex(new CompoundIndexDefinition(
+                    new Document("adminEmail", 1).append("generatedAt", -1))
+                    .named("idx_admin_otps_email_generatedAt"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] admin_otps email index skipped: {}", ex.getMessage());
+        }
+        try {
+            ops.ensureIndex(new Index().on("expiresAt", Sort.Direction.ASC)
+                    .expire(0)
+                    .named("idx_admin_otps_ttl"));
+        } catch (Exception ex) {
+            log.debug("[MongoIndex] admin_otps TTL index skipped: {}", ex.getMessage());
+        }
     }
 }
